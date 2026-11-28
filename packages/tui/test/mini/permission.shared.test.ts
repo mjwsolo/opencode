@@ -114,8 +114,8 @@ describe("run permission shared", () => {
         }),
       ),
     ).toMatchObject({
-      title: "Access external directory /tmp/work",
-      lines: ["- /tmp/work/**/*.ts", "- /tmp/work/**/*.tsx"],
+      title: "Outside this project",
+      lines: ["/tmp/work"],
     })
 
     expect(permissionInfo(req({ action: "doom_loop" }))).toMatchObject({
@@ -124,7 +124,7 @@ describe("run permission shared", () => {
 
     expect(permissionInfo(req({ action: "custom_tool" }))).toMatchObject({
       title: "Call tool custom_tool",
-      lines: ["Tool: custom_tool"],
+      lines: [],
     })
   })
 
@@ -183,11 +183,11 @@ describe("run permission shared", () => {
 
   test("formats always-allow copy for wildcard and explicit patterns", () => {
     expect(permissionAlwaysLines(req({ action: "bash", save: ["*"] }))).toEqual([
-      "This will always allow bash for this project.",
+      "Always allowed in this project: bash",
     ])
 
     expect(permissionAlwaysLines(req({ save: ["src/**/*.ts", "src/**/*.tsx"] }))).toEqual([
-      "This will always allow the following patterns for this project.",
+      "Allowed in this project from now on:",
       "- src/**/*.ts",
       "- src/**/*.tsx",
     ])

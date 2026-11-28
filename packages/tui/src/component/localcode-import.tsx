@@ -59,14 +59,14 @@ export function DialogImport() {
         title: "Imported",
         message:
           [
-            res.servers.length ? `${res.servers.length} MCP server(s), switched off (turn on in /mcps)` : "",
-            res.skills.length ? `${res.skills.length} skill(s)` : "",
+            res.servers.length ? `${res.servers.length} MCP server${res.servers.length === 1 ? "" : "s"}` : "",
+            res.skills.length ? `${res.skills.length} skill${res.skills.length === 1 ? "" : "s"}` : "",
           ]
             .filter(Boolean)
             .join(" and ") || "Nothing new to add",
         duration: 8000,
       })
-      if (res.backup) toast.show({ variant: "info", message: `Your previous config was saved to ${res.backup}`, duration: 8000 })
+      if (res.backup) toast.show({ variant: "info", message: `Backup: ${res.backup}`, duration: 8000 })
     } catch (e) {
       setBusy(false)
       setConfirming(false)
@@ -141,14 +141,14 @@ export function DialogImport() {
       legacyFooter={<box />}
     >
       <Show when={!error()} fallback={<text fg={theme.text.muted}>Could not read the import list: {error()}</text>}>
-        <Show when={items()} fallback={<text fg={theme.text.muted}>Looking for Claude Code, Codex and Cursor settings…</text>}>
+        <Show when={items()} fallback={<text fg={theme.text.muted}>Searching…</text>}>
           <Show
             when={!confirming()}
             fallback={
               <box>
                 <For each={importSummary(chosen())}>{(l) => <text fg={theme.text.base}>{l}</text>}</For>
                 <text fg={theme.text.muted} wrapMode="word">
-                  These will be added, switched off. Turn MCP servers on in /mcps.
+                  MCP servers arrive off. Turn them on in /mcps.
                 </text>
               </box>
             }

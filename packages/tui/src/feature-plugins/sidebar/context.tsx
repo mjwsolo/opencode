@@ -20,17 +20,12 @@ export function SidebarContext(props: { context: Plugin.Context; sessionID: stri
   return (
     <Show when={state() || cost() > 0}>
       <box>
-        <text fg={theme.text.base}>
-          <b>Context</b>
-        </text>
         <Show when={state()}>
           {(value) => (
-            <>
-              <text fg={theme.text.muted}>{value().tokens.toLocaleString()} tokens</text>
-              <Show when={value().percent !== undefined}>
-                <text fg={theme.text.muted}>{value().percent}% used</text>
-              </Show>
-            </>
+            <text fg={theme.text.muted}>
+              <b>Context</b> {value().tokens.toLocaleString()} tokens
+              {value().percent !== undefined ? ` · ${value().percent}%` : ""}
+            </text>
           )}
         </Show>
         <Show when={cost() > 0}>

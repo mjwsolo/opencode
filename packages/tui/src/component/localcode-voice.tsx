@@ -39,20 +39,17 @@ export async function ensureVoiceReady(
 ): Promise<boolean> {
   const st = await voiceStatus()
   if (!st) {
-    toast.show({ variant: "error", title: "Voice", message: "Voice needs the localcode launcher (no control URL)", duration: 5000 })
+    toast.show({ variant: "error", title: "Voice", message: "Voice needs LocalCode started with the localcode command.", duration: 5000 })
     return false
   }
   if (st.ready) return true
   const needs = st.needs ?? { runtime_mb: 60, model_mb: 514 }
-  const parts = [
-    needs.runtime_mb ? `whisper.cpp runtime (~${needs.runtime_mb} MB, into the launcher's own folder)` : "",
-    needs.model_mb ? `speech model (~${needs.model_mb} MB, kept for every localcode front end)` : "",
-  ].filter(Boolean)
+  const totalMb = (needs.runtime_mb ?? 0) + (needs.model_mb ?? 0)
   const ok = await new Promise<boolean>((resolve) => {
     dialog.replace(() => (
       <DialogConfirm
         title="Set up voice?"
-        message={`Voice runs entirely on this Mac, but needs a one-time download:\n• ${parts.join("\n• ")}\nRecording uses the bundled PortAudio recorder; no ffmpeg is needed. Read-aloud uses macOS say.`}
+        message={`Runs on this Mac. One-time download: ${totalMb} MB.`}
         label={{ confirm: "Download and enable" }}
         onConfirm={() => resolve(true)}
         onCancel={() => resolve(false)}
@@ -61,7 +58,7 @@ export async function ensureVoiceReady(
   })
   dialog.clear()
   if (!ok) return false
-  toast.show({ variant: "info", title: "Voice", message: "Setting up… (see progress here)", duration: 15 * 60_000 })
+  toast.show({ variant: "info", title: "Voice", message: "Setting up voice…", duration: 15 * 60_000 })
   let last = ""
   const timer = setInterval(async () => {
     const s = await voiceStatus()
@@ -76,7 +73,7 @@ export async function ensureVoiceReady(
     toast.show({ variant: "error", title: "Voice", message: res.error, duration: 8000 })
     return false
   }
-  toast.show({ variant: "success", title: "Voice", message: "Voice is ready — hold space to talk", duration: 4000 })
+  toast.show({ variant: "success", title: "Voice", message: "Voice is ready · hold space to talk", duration: 4000 })
   return true
 }
 
@@ -108,7 +105,7 @@ async function post<T>(path: string, body: unknown = {}): Promise<T & { error?: 
 
 /** Returns an error message, or undefined when recording started. */
 export async function voiceStart(): Promise<string | undefined> {
-  if (!controlUrl()) return "Voice needs the localcode launcher (no control URL)"
+  if (!controlUrl()) return "Voice needs LocalCode started with the localcode command."
   const res = await post<{ ok?: boolean }>("/voice/start").catch((e) => ({ error: String(e) }))
   if (res.error) return res.error
   setRecording(true)
@@ -132,6 +129,6 @@ export async function voiceStop(): Promise<{ text?: string; error?: string }> {
 }
 
 export async function voiceSpeak(text: string): Promise<{ error?: string; speaking?: boolean }> {
-  if (!controlUrl()) return { error: "Voice needs the localcode launcher (no control URL)" }
+  if (!controlUrl()) return { error: "Voice needs LocalCode started with the localcode command." }
   return post<{ speaking?: boolean }>("/voice/speak", { text }).catch((e) => ({ error: String(e) }))
 }

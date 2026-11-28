@@ -44,7 +44,7 @@ export async function visionHint(toast: Toast) {
   toast.show({
     variant: "info",
     title: "Images",
-    message: `${st.current} can read images with a ${st.vision_size_gb ?? "?"} GB projector — run /vision to download it`,
+    message: `Images: /vision (${st.vision_size_gb ?? "?"} GB)`,
     duration: 8000,
   })
 }
@@ -59,7 +59,7 @@ export async function ensureVision(dialog: DialogContext, toast: Toast): Promise
     toast.show({
       variant: "success",
       title: "Vision",
-      message: `${st.current} already reads images — drop or paste one`,
+      message: `${st.current} already reads images · drop or paste one`,
       duration: 4000,
     })
     return true
@@ -68,7 +68,7 @@ export async function ensureVision(dialog: DialogContext, toast: Toast): Promise
     toast.show({
       variant: "warning",
       title: "Vision",
-      message: `${st.current} has no image projector; pick a vision-capable model in /models`,
+      message: `${st.current} can't read images. Pick another model in /models.`,
       duration: 5000,
     })
     return false
@@ -78,7 +78,7 @@ export async function ensureVision(dialog: DialogContext, toast: Toast): Promise
       () => (
         <DialogConfirm
           title="Enable images for this model?"
-          message={`Download the ${st.vision_size_gb} GB vision projector for ${st.current} from Hugging Face and restart the local server with it?`}
+          message={`Download ${st.vision_size_gb} GB from Hugging Face. The model reloads.`}
           label={{ confirm: "Download and enable" }}
           onConfirm={() => resolve(true)}
           onCancel={() => resolve(false)}
@@ -101,7 +101,7 @@ export async function ensureVision(dialog: DialogContext, toast: Toast): Promise
     toast.show({ variant: "error", title: "Vision", message: String(e), duration: 6000 })
     return false
   }
-  toast.show({ variant: "info", title: "Vision", message: "Downloading projector…", duration: 10 * 60_000 })
+  toast.show({ variant: "info", title: "Vision", message: "Downloading image support…", duration: 10 * 60_000 })
   return await new Promise<boolean>((resolve) => {
     let last = ""
     const timer = setInterval(async () => {
@@ -123,8 +123,8 @@ export async function ensureVision(dialog: DialogContext, toast: Toast): Promise
           variant: s.vision ? "success" : "error",
           title: "Vision",
           message: s.vision
-            ? "Images enabled — drop or paste one"
-            : "Projector download failed (see .run/supervisor.log)",
+            ? "Images on · drop or paste one"
+            : "Image download failed. Run /vision to retry.",
           duration: 6000,
         })
         resolve(!!s.vision)
@@ -179,7 +179,6 @@ export function DialogNoVision(props: {
               {
                 value: "download",
                 title: `Download vision support${props.sizeGb != null ? ` (${props.sizeGb} GB)` : ""}`,
-                description: "Adds image reading to this model. Your message stays here until you send it.",
                 onSelect: props.onDownload,
               },
             ]
@@ -187,7 +186,6 @@ export function DialogNoVision(props: {
         {
           value: "switch",
           title: "Switch model",
-          description: "Pick a model that reads images.",
           onSelect: props.onSwitch,
         },
         ...(props.canDownload
@@ -196,7 +194,6 @@ export function DialogNoVision(props: {
               {
                 value: "without",
                 title: "Send without image",
-                description: "The image is left out; the model will not see it.",
                 onSelect: props.onSendWithout,
               },
             ]),

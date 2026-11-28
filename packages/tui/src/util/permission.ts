@@ -97,7 +97,7 @@ export function permissionPresentation(
     return {
       icon: "%",
       title: `Web fetch ${url}`,
-      lines: url ? [`URL: ${url}`] : [],
+      lines: [],
     }
   }
 
@@ -133,8 +133,8 @@ export function permissionPresentation(
     const directory = wildcardDirectory(raw)
     return {
       icon: "←",
-      title: `Access external directory ${formatPath(directory)}`,
-      lines: resources.map((item) => `- ${item}`),
+      title: "Outside this project",
+      lines: [formatPath(directory)],
     }
   }
 
@@ -158,14 +158,14 @@ export function permissionPresentation(
     return {
       icon: "⟳",
       title: "Continue after repeated failures",
-      lines: ["This keeps the session running despite repeated failures."],
+      lines: [],
     }
   }
 
   return {
     icon: "⚙",
     title: `Call tool ${source.action}`,
-    lines: [`Tool: ${source.action}`],
+    lines: [],
   }
 }
 
@@ -180,9 +180,9 @@ function wildcardDirectory(value: string) {
 export function permissionAlwaysLines(input: { action: string; save?: ReadonlyArray<string> }): string[] {
   const save = input.save ?? []
   if (save.length === 1 && save[0] === "*") {
-    return [`This will always allow ${input.action} for this project.`]
+    return [`Always allowed in this project: ${input.action}`]
   }
-  return ["This will always allow the following patterns for this project.", ...save.map((item) => `- ${item}`)]
+  return ["Allowed in this project from now on:", ...save.map((item) => `- ${item}`)]
 }
 
 export function permissionOptionLabel(option: "once" | "always" | "reject" | "confirm" | "cancel") {

@@ -74,15 +74,18 @@ type Quant = {
   pct?: number | null
 }
 
-const FIT_GLYPH: Record<string, string> = { fits: "✓", tight: "~", too_big: "✗", "too big": "✗" }
 /** The supervisor sends "too_big"; the row shows "too big". */
-const fitLabel = (fit: string) => (fit === "too_big" ? "too big" : fit)
 const tooBig = (fit: string) => fit === "too_big" || fit === "too big"
 /** Headroom note for a quant row: how much RAM stays free, or "tight" when it is under the comfort floor. */
 export function headroomLabel(q: Pick<Quant, "fit" | "comfortable" | "free_gb">) {
   if (tooBig(q.fit) || q.free_gb == null) return ""
   const free = `~${q.free_gb} GB`
   return q.comfortable === false || q.fit === "tight" ? `${free} tight` : free
+}
+/** Free memory after loading, or only the exception ("too big") when nothing would be free.
+ *  "fits" is not shown: it is true of nearly every row, so it carried no information. */
+export function freeLabel(q: Pick<Quant, "fit" | "comfortable" | "free_gb">) {
+  return tooBig(q.fit) ? "too big" : headroomLabel(q)
 }
 /** Row marker: the star wins; "max" marks the largest quant that fits when it is not the starred one. */
 export function quantMarker(q: { recommended: boolean }, isMax: boolean) {
@@ -115,7 +118,7 @@ export function DialogModelsDir(props: { current: string; onDone: () => void }) 
   return (
     <DialogPrompt
       title="Models folder"
-      description={() => <text>Where downloaded GGUFs live. Existing files are not moved.</text>}
+      description={() => <text>Existing files stay where they are.</text>}
       value={props.current}
       placeholder="~/.local/share/localcode/models"
       onConfirm={async (value) => {
@@ -221,7 +224,7 @@ export function DialogLocalcodeModel() {
       }
     >
       <DialogSelect<string>
-        title={catalog.loading ? "Select a model — loading…" : "Select a model"}
+        title={catalog.loading ? "Select a model · loading…" : "Select a model"}
         placeholder="Search models…"
         footer={<text fg={theme.text.muted}>★ Recommended for your {catalog()?.ram_gb ?? "?"} GB Mac</text>}
         options={options()}
@@ -264,13 +267,13 @@ export function DialogSwitchModel(props: { model: string; quant: string; onChoos
         {
           value: "fresh",
           title: "Start a new chat",
-          description: "Keep this conversation saved; the new model starts without its history.",
+          description: "This chat stays saved.",
           onSelect: () => props.onChoose(false),
         },
         {
           value: "continue",
           title: "Continue this chat",
-          description: "The new model will process this conversation before replying.",
+          description: "The new model reads this chat first.",
           onSelect: () => props.onChoose(true),
         },
       ]}
@@ -337,8 +340,7 @@ export function DialogLocalcodeQuant(props: { group: Group }) {
         <span>
           {`${q.label}${quantMarker(q, q.alias === maxAlias())}`.padEnd(nameWidth())}
           {`${q.size_gb.toFixed(1)} GB`.padEnd(10)}
-          {`${FIT_GLYPH[q.fit] ?? "✗"} ${fitLabel(q.fit)}`.padEnd(12)}
-          {showHeadroom() ? headroomLabel(q).padEnd(14) : ""}
+          {(showHeadroom() ? freeLabel(q) : tooBig(q.fit) ? "too big" : q.fit === "tight" || q.comfortable === false ? "tight" : "").padEnd(16)}
           <span
             style={{
               fg:
@@ -351,15 +353,7 @@ export function DialogLocalcodeQuant(props: { group: Group }) {
                       : theme.text.muted,
             }}
           >
-            {q.downloading
-              ? `⇣ ${pctLabel(q.pct)}`
-              : (q.loaded ?? q.current)
-                ? "Loaded"
-                : q.downloaded
-                  ? "Ready"
-                  : q.current
-                    ? "Selected"
-                    : "Download"}
+            {q.downloading ? `⇣ ${pctLabel(q.pct)}` : (q.loaded ?? q.current) ? "Loaded" : q.current ? "Selected" : ""}
           </span>
         </span>
       ),
@@ -420,7 +414,7 @@ export function DialogLocalcodeQuant(props: { group: Group }) {
       toast.show({
         variant: "info",
         title: "Model change queued",
-        message: `${label} will load after the current reply and tools finish.`,
+        message: "Loads after this reply.",
         duration: 60_000,
       })
     }
@@ -448,7 +442,7 @@ export function DialogLocalcodeQuant(props: { group: Group }) {
           variant: "info",
           title: `${props.group.display_name} · ${q.label}`,
           message: lastStatus()?.current
-            ? "Downloading in the background. Keep working; you'll be told when it's ready."
+            ? "Downloading. Keep working."
             : "Downloading. It loads as soon as it's ready.",
           duration: 8000,
         })
@@ -544,21 +538,20 @@ export function DialogLocalcodeQuant(props: { group: Group }) {
       }
     >
       <DialogSelect<string>
-        title={quants.loading ? `${props.group.display_name} — loading…` : props.group.display_name}
+        title={quants.loading ? `${props.group.display_name} · loading…` : props.group.display_name}
         placeholder="Search versions…"
         onMove={(option) => setSelected(option.value)}
         onFilter={() => setSelected(undefined)}
         footer={
           <box gap={1}>
-            <text fg={theme.text.muted}>★ recommended · max = largest that fits · enter select · esc back</text>
+            <text fg={theme.text.muted}>★ recommended · max = largest that fits</text>
             <Show when={quants()?.listing}>
-              <text fg={theme.text.muted}>Checking available downloads… Installed models can be loaded now.</text>
+              <text fg={theme.text.muted}>Checking downloads…</text>
             </Show>
             <text fg={theme.text.muted}>
               {"".padEnd(nameWidth())}
               {"Size".padEnd(10)}
-              {"Memory".padEnd(12)}
-              {showHeadroom() ? "Free".padEnd(14) : ""}State
+              {showHeadroom() ? "Free" : ""}
             </text>
           </box>
         }

@@ -83,7 +83,7 @@ export function DialogMcp(props: { initialServer?: string; details?: boolean } =
       return {
         value: server.name,
         title: server.name,
-        description: server.status.status === "disabled" ? "off" : "on",
+        description: "",
         footer: <Status status={server.status} loading={pending} />,
         footerColor: pending ? theme.text.muted : statusColor(server.status),
       }

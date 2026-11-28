@@ -53,10 +53,7 @@ type BenchStatus = {
 }
 
 export const BENCH_INTRO = [
-  "Measures   first token, prompt speed, generation speed",
-  "Prompts    1K and 8K tokens, on the loaded model",
-  "Takes      1-2 minutes",
-  "Meanwhile  chat is paused",
+  "1K and 8K token prompts · 1-2 min · chat paused",
 ].join("\n")
 
 const num = (v: number | null | undefined, digits: number) => (v == null ? "-" : v.toFixed(digits))
@@ -151,9 +148,6 @@ function BenchRunning(props: { model: string; onEnd: (s: Running) => void; ended
       <text fg={theme.text.muted} wrapMode="word">
         {st().progress ?? "starting"}
       </text>
-      <text fg={theme.text.muted} wrapMode="word">
-        Chat paused until done · esc cancels
-      </text>
     </DialogLayout>
   )
 }
@@ -206,7 +200,7 @@ function BenchResult(props: { report: BenchReport; power?: string | null; compar
         )}
       </For>
       <Show when={props.compare?.length}>
-        <text fg={theme.text.base}>Saved runs (+ means this run is faster)</text>
+        <text fg={theme.text.base}>Saved runs (+ = faster now)</text>
         <For each={props.compare?.slice(0, 3)}>
           {(r) => (
             <text fg={r.mismatch.length ? theme.text.muted : theme.text.base} wrapMode="word">

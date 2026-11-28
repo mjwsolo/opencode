@@ -13,12 +13,15 @@ import { DialogIntegration } from "./dialog-integration"
 import { useLocation } from "../context/location"
 import { setEnabled, userConfigFile } from "../util/mcp-config"
 import { DialogImport } from "./localcode-import"
+import { DialogMarketplace } from "./localcode-marketplace"
 
 export const MCP_HINT = "Add your own: localcode mcp add <name> -- <command>"
 
 /** The last row of /mcps: bring servers over from other agents (opens the /import dialog). */
 export const IMPORT_ROW = "__import__"
 export const IMPORT_TITLE = "+ Import from Claude Code, Codex or Cursor"
+export const BROWSE_ROW = "__browse__"
+export const BROWSE_TITLE = "+ Browse the marketplace"
 
 function statusError(status: McpServer["status"]) {
   if (status.status === "failed" || status.status === "needs_auth") return status.error
@@ -87,7 +90,7 @@ export function DialogMcp(props: { initialServer?: string; details?: boolean } =
         footer: <Status status={server.status} loading={pending} />,
         footerColor: pending ? theme.text.muted : statusColor(server.status),
       }
-    }), importRow]
+    }), { value: BROWSE_ROW, title: BROWSE_TITLE, description: "", footer: <></>, footerColor: theme.text.muted }, importRow]
   })
 
   const focusedServer = createMemo(() => servers().find((server) => server.name === focused()))
@@ -108,6 +111,10 @@ export function DialogMcp(props: { initialServer?: string; details?: boolean } =
   })
 
   const select = (name: string | undefined) => {
+    if (name === BROWSE_ROW) {
+      dialog.replace(() => <DialogMarketplace />)
+      return
+    }
     if (name === IMPORT_ROW) {
       dialog.replace(() => <DialogImport />)
       return

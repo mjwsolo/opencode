@@ -21,15 +21,18 @@ export type MarketEntry = {
   runtime_ok: boolean
   needs: string[]
   installed: boolean
+  tools?: number
 }
 
 const RUNTIME_NAME = { node: "Node", python: "uv" } as const
 
 /** Right-hand state for a row: installed, a missing runtime, or the download size. */
-export function marketState(e: Pick<MarketEntry, "installed" | "runtime_ok" | "runtime" | "size_mb">) {
+export function marketState(e: Pick<MarketEntry, "installed" | "runtime_ok" | "runtime" | "size_mb" | "tools">) {
   if (e.installed) return "Installed"
   if (!e.runtime_ok) return `needs ${RUNTIME_NAME[e.runtime] ?? e.runtime}`
-  return e.size_mb >= 1 ? `${Math.round(e.size_mb)} MB` : "<1 MB"
+  const size = e.size_mb >= 1 ? `${Math.round(e.size_mb)} MB` : "<1 MB"
+  // The tool count is what the model re-reads on every request; past ~15, small models choose worse.
+  return e.tools ? `${size} · ${e.tools} tools` : size
 }
 
 export function DialogMarketplace() {
@@ -52,7 +55,7 @@ export function DialogMarketplace() {
     dialog.replace(() => (
       <DialogConfirm
         title={`Add ${e.name}?`}
-        message={`Downloads ${marketState({ ...e, installed: false, runtime_ok: true })} the first time it starts.`}
+        message={`Downloads ${marketState({ ...e, installed: false, runtime_ok: true, tools: undefined })} the first time it starts. Adds ${e.tools ?? "its"} tools to every request.`}
         label={{ confirm: "Add" }}
         onConfirm={() => void install(e, values)}
         onCancel={() => dialog.replace(() => <DialogMarketplace />)}

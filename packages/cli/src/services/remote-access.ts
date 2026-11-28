@@ -2,31 +2,41 @@ export * as RemoteAccess from "./remote-access"
 
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import http from "node:http"
+import type { AddressInfo, Socket } from "node:net"
 import os from "node:os"
 import path from "node:path"
 
-// LocalCode's phone access ("/remote"). Security model:
-// - The TUI's server stays on 127.0.0.1 with its own random password. That password never leaves this process: this
-//   proxy authenticates the phone itself and adds the server's credentials to each forwarded request.
-// - Nothing listens off localhost until the user turns sharing on, and then only on the chosen interfaces' own
-//   addresses (Tailscale and, if the user opts in, the Wi-Fi/Ethernet address), never 0.0.0.0. Sharing ends with the TUI.
-// - Tailscale is the default path: WireGuard encrypts the traffic and only the user's own tailnet devices can reach the
-//   address. The LAN path is plain HTTP, so it is opt-in per sharing session and labelled as for a trusted network.
-// - A phone signs in with a one-time pairing code (128-bit, 5 minutes, single use) and receives a per-device token
-//   (256-bit) in an HttpOnly, SameSite=Strict cookie. Only the token's SHA-256 is stored, in the macOS Keychain
-//   (a 0600 file elsewhere). A sign-in only works over the path it was made on: one made over Tailscale is kept and
-//   refused on the LAN; one made over the plain-HTTP LAN is never stored and ends when sharing stops, so a cookie
-//   sniffed on Wi-Fi is worth at most the rest of that sharing session. Revoking drops a device's open connections.
-// - Every request must name a host this proxy serves (DNS rebinding), state-changing requests must come from that
-//   same origin (CSRF), responses carry no-referrer / no-framing headers, and websocket upgrades are refused.
-// - The phone may only fetch from this Mac: every response's Content-Security-Policy is tightened so scripts, images,
-//   fonts and requests are same-origin only. The upstream web app has a few background fetches (changelog, theme
-//   catalogue, contributor list, remote favicons); the browser blocks them all. Links the user taps still open.
+// LocalCode's phone access ("/remote"). Security model, layer by layer:
+//
+// 1. Network: Tailscale only. The proxy listens on this Mac's Tailscale address and nowhere else, and only after the
+//    owner runs /remote; it closes with sharing or the TUI. WireGuard gives end-to-end encryption, pinned device keys
+//    and forward secrecy with no relay of ours. (A plain-HTTP Wi-Fi mode was dropped: an attacker on the Wi-Fi could
+//    rewrite the web app in transit, which no cookie or header can prevent.)
+// 2. Identity: every request's Tailscale peer must belong to the same Tailscale user as this Mac (`tailscale whois`),
+//    checked before any routing, so shared nodes and other tailnet members get nothing. Connections from this Mac's
+//    own addresses are refused (a local process would otherwise pass as the owner). Fails closed.
+// 3. Pairing: a one-time code (128-bit, 5 minutes, single use, valid only while /remote is open) only files a request.
+//    The phone then shows six digits that the owner types on the Mac (numeric comparison, as in Bluetooth pairing), so
+//    a code seen in a screenshot, a request from someone else's phone, or a stray keypress cannot approve anything.
+// 4. Sign-in: an approved phone gets a per-device 256-bit token in an HttpOnly, SameSite=Strict cookie, bound to that
+//    phone's Tailscale address, so a token leaked to another port on this Mac is useless from anywhere else. Only its
+//    SHA-256 is stored (macOS Keychain; a 0600 file elsewhere), merged on every write and re-read every minute, so a
+//    sign-out in one LocalCode window reaches the others. Unused devices expire after 30 days; signing out drops their
+//    open connections.
+// 5. The private server keeps its own password, which never leaves this process: the proxy adds it upstream.
+// 6. Requests: Host allow-list (DNS rebinding), origin-form paths only, checks on the decoded case-folded path,
+//    Fetch Metadata and Origin on top of SameSite (CSRF), hop-by-hop and forwarding headers dropped, websocket
+//    upgrades, CONNECT and absolute-form targets refused. Endpoints that would outlive a sign-out or reach past the
+//    session are closed to phones: minting server pairing codes, debug, credential/plugin/MCP/integration/config writes.
+// 7. Responses: the server's Content-Security-Policy is only ever tightened, never loosened: fetches, images, fonts and
+//    workers are limited to this Mac (blocking the web app's background requests to third parties), and stricter
+//    upstream directives such as the `sandbox` on agent-written pages are kept. No upstream cookies or auth
+//    challenges, no-referrer, no framing. (A CSP cannot stop a top-level navigation; it limits background traffic.)
 
 export type Address = {
-  readonly kind: "tailscale" | "lan" | "bonjour"
+  readonly kind: "tailscale"
   readonly host: string
 }
 
@@ -34,26 +44,87 @@ export type Device = {
   readonly id: string
   readonly name: string
   readonly created: number
-  /** The path it paired over; its sign-in only works over that path. */
-  readonly via: "tailscale" | "lan"
+  readonly lastSeen: number
 }
+
+export type PairingRequest = {
+  readonly id: string
+  readonly name: string
+  readonly address: string
+}
+
+export type ApproveResult = "approved" | "wrong" | "denied"
 
 export type State = {
   readonly port: number
-  readonly lan: boolean
   readonly addresses: ReadonlyArray<Address>
   readonly devices: ReadonlyArray<Device>
+  readonly requests: ReadonlyArray<PairingRequest>
+  /** Why sharing cannot start, when it cannot. */
+  readonly problem?: "no-tailscale" | "no-tailscale-cli"
 }
 
-export type StoredDevice = Device & { readonly hash: string }
+export type StoredDevice = Device & {
+  readonly hash: string
+  /** The Tailscale address the phone paired from; its sign-in is only honoured from there. */
+  readonly peer: string
+}
+
+export type DeviceStore = {
+  readonly load: () => StoredDevice[]
+  readonly save: (list: ReadonlyArray<StoredDevice>) => void
+}
 
 const PREFERRED_PORT = 4097
 const PAIRING_TTL_MS = 5 * 60 * 1000
-const MAX_PAIRING_FAILURES = 20
+const APPROVAL_TTL_MS = 2 * 60 * 1000
+const DEVICE_IDLE_MS = 30 * 24 * 60 * 60 * 1000
+const LAST_SEEN_WRITE_MS = 60 * 60 * 1000
+// Wrong pairing codes from one address before it is refused for the rest of the sharing session. Per address, so one
+// noisy peer cannot lock the owner out; the 128-bit code makes guessing hopeless anyway.
+const MAX_FAILURES_PER_ADDRESS = 10
+const FAILURE_WINDOW_MS = 10 * 60 * 1000
+const MAX_WRONG_CHECKS = 3
+const STORE_REFRESH_MS = 60 * 1000
+const MAX_CONNECTIONS_PER_PEER = 32
+const MAX_CONNECTIONS = 256
 const COOKIE = "localcode_remote"
-const COOKIE_MAX_AGE = 60 * 60 * 24 * 90
+const COOKIE_MAX_AGE = 30 * 24 * 60 * 60
 const KEYCHAIN_SERVICE = "LocalCode Remote"
 const KEYCHAIN_ACCOUNT = "devices"
+
+// Request headers that describe one hop, carry credentials, or could pass as proxy information upstream.
+const DROPPED_REQUEST_HEADERS = [
+  "connection",
+  "keep-alive",
+  "proxy-connection",
+  "proxy-authorization",
+  "proxy-authenticate",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "forwarded",
+  "x-forwarded-for",
+  "x-forwarded-host",
+  "x-forwarded-proto",
+  "x-forwarded-port",
+  "x-real-ip",
+  "cookie",
+  "authorization",
+]
+const DROPPED_RESPONSE_HEADERS = [
+  "content-security-policy-report-only",
+  "www-authenticate",
+  "access-control-allow-origin",
+  "access-control-allow-credentials",
+  "access-control-allow-headers",
+  "access-control-allow-methods",
+  "set-cookie",
+  "connection",
+  "keep-alive",
+  "transfer-encoding",
+]
 
 const SECURITY_HEADERS = {
   "referrer-policy": "no-referrer",
@@ -61,11 +132,11 @@ const SECURITY_HEADERS = {
   "x-content-type-options": "nosniff",
   "cross-origin-opener-policy": "same-origin",
   "cross-origin-resource-policy": "same-origin",
-  "permissions-policy": "camera=(), microphone=(), geolocation=()",
+  "permissions-policy": "camera=(), microphone=(), geolocation=(), usb=(), payment=()",
 }
 
-// Directives replaced on every forwarded response; script-src is kept, because it carries the hash of the app's
-// inline theme script.
+// Directives replaced on every forwarded response; script-src keeps only same-origin keywords and the hash the server
+// pinned for the app's inline theme script.
 const LOCKED_DIRECTIVES: Record<string, string> = {
   "default-src": "'self'",
   "connect-src": "'self'",
@@ -81,147 +152,310 @@ const LOCKED_DIRECTIVES: Record<string, string> = {
   "form-action": "'self'",
 }
 
+// Endpoints a phone never reaches, on the canonical path. Each either outlives a sign-out (minting server pairing codes
+// or credentials), reaches past the session into the host (debug dumps, plugin installs, MCP servers that run commands,
+// integration connect commands), or loosens LocalCode itself (config). Reads stay open so the app can show them.
+const BLOCKED_ANY_METHOD = [/^\/auth(\/|$)/, /^\/api\/pair(\/|$)/, /^\/api\/debug(\/|$)/, /^\/api\/experimental\/persistent-pty\/handoff$/]
+const BLOCKED_WRITES = [
+  /^\/api\/credential(\/|$)/,
+  /^\/api\/plugin(\/|$)/,
+  /^\/api\/experimental\/mcp(\/|$)/,
+  /^\/api\/integration(\/|$)/,
+  /^\/api\/experimental\/integration(\/|$)/,
+  /^\/api\/experimental\/config(\/|$)/,
+  /^\/api\/config(\/|$)/,
+]
+// Connecting or disconnecting an MCP server that is already configured is a normal action from the phone.
+const ALLOWED_WRITES = [/^\/api\/experimental\/mcp\/[^/]+\/(connect|disconnect)$/]
+
+export function blockedRoute(canonical: string, method: string) {
+  if (BLOCKED_ANY_METHOD.some((rule) => rule.test(canonical))) return true
+  if (method === "GET" || method === "HEAD") return false
+  if (ALLOWED_WRITES.some((rule) => rule.test(canonical))) return false
+  return BLOCKED_WRITES.some((rule) => rule.test(canonical))
+}
+
 export function lockPolicy(policy: string | undefined) {
-  const directives = new Map<string, string>()
+  const upstream = new Map<string, string>()
   for (const part of (policy ?? "").split(";")) {
     const [name, ...values] = part.trim().split(/\s+/)
-    if (name) directives.set(name.toLowerCase(), values.join(" "))
+    if (name) upstream.set(name.toLowerCase(), values.join(" ").trim())
   }
-  const script = directives.get("script-src") ?? "'self'"
-  const style = directives.get("style-src") ?? "'self' 'unsafe-inline'"
-  // Only same-origin scripts, plus whatever hashes the server pinned; no remote origins or wildcards survive.
-  const sameOrigin = (value: string) =>
-    value
+  // Same-origin keywords and pinned hashes only; no hosts, schemes, wildcards, eval or nonces survive.
+  const keep = (value: string | undefined) =>
+    (value ?? "")
       .split(" ")
-      .filter((token) => token.startsWith("'") && token !== "'unsafe-eval'")
-      .join(" ") || "'self'"
-  const out = { ...LOCKED_DIRECTIVES, "script-src": sameOrigin(script), "style-src": sameOrigin(style) }
-  return Object.entries(out)
-    .map(([name, value]) => `${name} ${value}`)
-    .join("; ")
+      .filter((token) => /^'(self|none|unsafe-inline|wasm-unsafe-eval|sha(256|384|512)-[A-Za-z0-9+/=]+)'$/.test(token))
+      .join(" ")
+  const fallback = upstream.get("default-src")
+  const out: Record<string, string> = { ...LOCKED_DIRECTIVES }
+  out["script-src"] = keep(upstream.get("script-src") ?? fallback) || "'self'"
+  out["style-src"] = keep(upstream.get("style-src") ?? fallback) || "'self' 'unsafe-inline'"
+  // Never loosen: a directive the server set to 'none' (directly or through default-src) stays 'none'.
+  for (const name of Object.keys(out)) {
+    const value = upstream.get(name) ?? (name.endsWith("-src") && name !== "frame-ancestors" ? fallback : undefined)
+    if (value === "'none'") out[name] = "'none'"
+  }
+  const directives = Object.entries(out).map(([name, value]) => `${name} ${value}`)
+  // The server sandboxes agent-written pages and downloads; that sandbox is always kept.
+  if (upstream.has("sandbox")) directives.push(`sandbox ${upstream.get("sandbox")}`.trim())
+  return directives.join("; ")
 }
 
 export function make(input: {
   readonly target: string
   readonly authorization?: string
-  /** Tests only: where devices are kept and which addresses exist. */
+  /** Tests only. */
   readonly store?: DeviceStore
   readonly discover?: () => ReadonlyArray<Address>
+  readonly verifyPeer?: (address: string) => Promise<boolean>
+  readonly tailscaleAvailable?: () => boolean
   readonly notify?: (message: string) => void
+  readonly now?: () => number
+  readonly isLocal?: (address: string) => boolean
 }) {
-  const pairedListeners = new Set<(device: Device) => void>()
+  const isLocal = input.isLocal ?? ((address: string) => localAddresses().has(address))
+  const now = input.now ?? Date.now
   const upstream = new URL(input.target)
   const store = input.store ?? deviceStore()
   const discover = input.discover ?? addresses
-  // Kept devices (Tailscale) plus this sharing session's LAN devices, which are never written anywhere.
-  let devices: StoredDevice[] = store.load().filter((device) => device.via === "tailscale")
-  const persist = () => store.save(devices.filter((device) => device.via === "tailscale"))
+  const verifyPeer = input.verifyPeer ?? sameTailscaleUser
+  const tailscaleAvailable = input.tailscaleAvailable ?? (() => tailscaleCLI() !== undefined)
+  const alert = input.notify ?? notify
+  let devices: StoredDevice[] = store.load().filter((device) => now() - device.lastSeen < DEVICE_IDLE_MS)
+  
+  let lastWrite = now()
   let listeners: http.Server[] = []
-  let bound: { port: number; lan: boolean; hosts: ReadonlySet<string>; addresses: ReadonlyArray<Address> } | undefined
+  let bound: { port: number; hosts: ReadonlySet<string>; addresses: ReadonlyArray<Address> } | undefined
   let pairing: { hash: Buffer; expires: number } | undefined
-  let failures = 0
-  let keepAwake: ChildProcess | undefined
-  const sockets = new Map<string, Set<import("node:net").Socket>>()
-
-  const findDevice = (token: string | undefined, via: Device["via"]) => {
-    if (!token) return undefined
-    const hash = sha256(token)
-    return devices.find((device) => device.via === via && safeEqual(Buffer.from(device.hash, "hex"), hash))
+  type Pending = PairingRequest & {
+    readonly expires: number
+    readonly check: string
+    status: "waiting" | "approved"
   }
-  const transport = (req: http.IncomingMessage): Device["via"] =>
-    isTailscale(req.socket.localAddress?.replace(/^::ffff:/, "") ?? "") ? "tailscale" : "lan"
+  let pending: Pending[] = []
+  let wrongChecks = 0
+  const failures = new Map<string, { count: number; since: number }>()
+  const connections = new Map<string, number>()
+  let lastRefresh = now()
+  // Identity verdicts per peer address: a pass is trusted for 10 minutes, a refusal re-checked after 30 seconds (so a
+  // transient tailscale error does not lock a device out, and a refused peer cannot make us spawn whois per packet).
+  const peers = new Map<string, { verdict: Promise<boolean>; until: number }>()
+  const sockets = new Map<string, Set<Socket>>()
+  const changeListeners = new Set<() => void>()
+  let keepAwake: ChildProcess | undefined
+
+  const changed = () => {
+    for (const listener of changeListeners) listener()
+  }
+  // Every write starts from what is stored now, so two LocalCode windows never undo each other's changes.
+  const live = (list: StoredDevice[]) => list.filter((device) => now() - device.lastSeen < DEVICE_IDLE_MS)
+  const write = (change: (stored: StoredDevice[]) => StoredDevice[]) => {
+    devices = live(change(store.load()))
+    store.save(devices)
+    lastWrite = now()
+    lastRefresh = now()
+  }
+  // Another window may have signed devices out; adopt the stored list and cut those devices' connections.
+  const refresh = () => {
+    if (now() - lastRefresh < STORE_REFRESH_MS) return
+    lastRefresh = now()
+    const raw = store.load()
+    const stored = live(raw)
+    if (stored.length !== raw.length) store.save(stored)
+    const keep = new Set(stored.map((device) => device.hash))
+    for (const device of devices) if (!keep.has(device.hash)) cut(device.id)
+    const seen = new Map(devices.map((device) => [device.hash, device.lastSeen]))
+    devices = stored.map((device) => ({ ...device, lastSeen: Math.max(device.lastSeen, seen.get(device.hash) ?? 0) }))
+  }
+  const cut = (id: string) => {
+    for (const socket of sockets.get(id) ?? []) socket.destroy()
+    sockets.delete(id)
+  }
+  const livePending = () => {
+    pending = pending.filter((item) => item.expires > now())
+    return pending
+  }
+  const peerAddress = (socket: Socket) => (socket.remoteAddress ?? "").replace(/^::ffff:/, "")
+
+  // Of the cookie values presented, exactly one may belong to a device paired from this peer. A value tossed in from
+  // another port on this host cannot sign anyone in and cannot sign the owner out either.
+  const findDevice = (tokens: ReadonlyArray<string>, peer: string) => {
+    refresh()
+    const matches = tokens
+      .filter((token) => token.length > 0 && token.length <= 128)
+      .map((token) => {
+        const hash = sha256(token)
+        return devices.find((item) => safeEqual(Buffer.from(item.hash, "hex"), hash))
+      })
+      .filter((device): device is StoredDevice => device !== undefined)
+    if (matches.length !== 1) return undefined
+    const device = matches[0]!
+    if (device.peer !== peer) return undefined
+    if (now() - device.lastSeen >= DEVICE_IDLE_MS) {
+      write((stored) => stored.filter((item) => item.hash !== device.hash))
+      return undefined
+    }
+    const seen = { ...device, lastSeen: now() }
+    devices = devices.map((item) => (item === device ? seen : item))
+    if (now() - lastWrite > LAST_SEEN_WRITE_MS)
+      write((stored) => stored.map((item) => (item.hash === device.hash ? { ...item, lastSeen: seen.lastSeen } : item)))
+    return seen
+  }
 
   const respond = (res: http.ServerResponse, status: number, body: string, headers: Record<string, string> = {}) => {
+    if (res.headersSent) return void res.destroy()
     res.writeHead(status, {
       ...SECURITY_HEADERS,
       "cache-control": "no-store",
       "content-type": "text/html; charset=utf-8",
-      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+      "content-security-policy":
+        "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
       ...headers,
     })
     res.end(body)
   }
 
+  // Step 1: the one-time link. It never signs anyone in; it files a request the owner approves on the Mac.
   const redeem = (req: http.IncomingMessage, res: http.ServerResponse, code: string) => {
+    const address = peerAddress(req.socket)
+    const record = failures.get(address)
+    if (record && now() - record.since > FAILURE_WINDOW_MS) failures.delete(address)
+    if ((failures.get(address)?.count ?? 0) >= MAX_FAILURES_PER_ADDRESS)
+      return respond(res, 429, page("Too many attempts", "Wait a few minutes, then scan a new code from /remote."))
     const current = pairing
-    const valid =
-      current !== undefined &&
-      failures < MAX_PAIRING_FAILURES &&
-      Date.now() < current.expires &&
-      safeEqual(sha256(code), current.hash)
+    const valid = current !== undefined && now() < current.expires && safeEqual(sha256(code), current.hash)
     if (!valid) {
-      failures++
-      return respond(res, 403, page("This link has expired or was already used", "Type /remote in LocalCode on your Mac and scan the new code."))
+      const entry = failures.get(address) ?? { count: 0, since: now() }
+      failures.set(address, { count: entry.count + 1, since: entry.since })
+      return respond(
+        res,
+        403,
+        page("This link has expired or was already used", "Type /remote in LocalCode on your Mac and scan the new code."),
+      )
     }
     pairing = undefined
+    const request: Pending = {
+      id: randomBytes(16).toString("base64url"),
+      name: deviceName(req.headers["user-agent"]),
+      address,
+      expires: now() + APPROVAL_TTL_MS,
+      check: String(randomBytes(4).readUInt32BE(0) % 1_000_000).padStart(6, "0"),
+      status: "waiting",
+    }
+    pending = [...livePending(), request]
+    alert(`${request.name} asks to control LocalCode. Approve or deny it in LocalCode.`)
+    changed()
+    respond(res, 303, "", { location: `/auth/wait/${request.id}` })
+  }
+
+  // Step 2: the phone waits on a plain page that reloads itself (no script) until the owner decides.
+  const wait = (req: http.IncomingMessage, res: http.ServerResponse, id: string) => {
+    const request = livePending().find((item) => safeEqual(Buffer.from(item.id), Buffer.from(id)))
+    // Bound to the address that redeemed the link, so a leaked wait URL is useless anywhere else.
+    if (!request || request.address !== peerAddress(req.socket))
+      return respond(res, 403, page("Not approved", "Type /remote in LocalCode on your Mac and scan the new code."))
+    if (request.status === "waiting")
+      return respond(
+        res,
+        200,
+        page(
+          `Type ${request.check.slice(0, 3)} ${request.check.slice(3)} on your Mac`,
+          `LocalCode on your Mac is asking whether this ${request.name} may control it. Type these six digits there to allow it. This page continues by itself.`,
+        ),
+        { refresh: "2" },
+      )
+    pending = pending.filter((item) => item !== request)
     const token = randomBytes(32).toString("base64url")
-    const via = transport(req)
     const device: StoredDevice = {
       id: randomBytes(6).toString("hex"),
-      name: deviceName(req.headers["user-agent"]),
-      created: Date.now(),
-      via,
+      name: request.name,
+      created: now(),
+      lastSeen: now(),
       hash: sha256(token).toString("hex"),
+      peer: request.address,
     }
-    devices = [...devices, device]
-    persist()
-    for (const listener of pairedListeners) listener(publicDevice(device))
-    ;(input.notify ?? notify)(`${device.name} can now control LocalCode on this Mac.`)
+    write((stored) => [...stored, device])
+    changed()
     respond(res, 303, "", {
       location: "/",
-      // A LAN sign-in is a session cookie: it is useless after sharing stops anyway.
-      "set-cookie": `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict${via === "tailscale" ? `; Max-Age=${COOKIE_MAX_AGE}` : ""}`,
+      "set-cookie": `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${COOKIE_MAX_AGE}`,
     })
   }
 
+  // Layer 2, enforced per request before any routing (a paused socket is not enough: Bun keeps parsing it).
   const handle = (req: http.IncomingMessage, res: http.ServerResponse) => {
+    const address = peerAddress(req.socket)
+    req.pause()
+    void verdict(address).then((ok) => {
+      if (!ok) {
+        req.socket.destroy()
+        return
+      }
+      // route() pipes the body upstream, which resumes it; nothing is read before then.
+      route(req, res)
+    })
+  }
+
+  const route = (req: http.IncomingMessage, res: http.ServerResponse) => {
     if (!bound || !bound.hosts.has((req.headers.host ?? "").toLowerCase()))
       return respond(res, 421, page("Wrong address", "Open the link shown by /remote."))
-    const url = new URL(req.url ?? "/", `http://${req.headers.host}`)
-    const connect = url.pathname.match(/^\/auth\/connect\/([A-Za-z0-9_-]{8,64})$/)
-    if (connect && (req.method === "GET" || req.method === "HEAD")) return redeem(req, res, connect[1]!)
-    const device = findDevice(cookie(req.headers.cookie, COOKIE), transport(req))
+    // Origin-form targets only: "//x", "http://x/" (absolute form), "*" and backslashes are refused, not parsed.
+    const raw = req.url ?? ""
+    if (!raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\"))
+      return respond(res, 400, page("Bad request", ""))
+    const query = raw.indexOf("?")
+    const rawPath = query === -1 ? raw : raw.slice(0, query)
+    const canonical = canonicalPath(rawPath)
+    if (canonical === undefined) return respond(res, 400, page("Bad request", ""))
+    const method = (req.method ?? "GET").toUpperCase()
+    const readOnly = method === "GET" || method === "HEAD"
+
+    const connect = rawPath.match(/^\/auth\/connect\/([A-Za-z0-9_-]{16,64})$/)
+    if (connect && readOnly) return redeem(req, res, connect[1]!)
+    const waiting = rawPath.match(/^\/auth\/wait\/([A-Za-z0-9_-]{16,64})$/)
+    if (waiting && readOnly) return wait(req, res, waiting[1]!)
+
+    const device = findDevice(cookies(req.headers.cookie, COOKIE), peerAddress(req.socket))
     if (!device)
       return respond(
         res,
         401,
         page("Not paired", "Type /remote in LocalCode on your Mac, then scan the code with your iPhone camera."),
       )
-    const method = req.method ?? "GET"
-    if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
-      const origin = req.headers.origin
-      if (origin !== `http://${req.headers.host}`) return respond(res, 403, page("Blocked", "Cross-site request."))
-    }
-    // Pairing other devices stays on the Mac.
-    if (url.pathname.startsWith("/auth/") || url.pathname === "/api/server/pair")
-      return respond(res, 403, page("Blocked", "Pair new devices from the Mac."))
+    // Fetch Metadata first (other ports on this host are same-site, so SameSite alone would let them through), then
+    // Origin for anything that changes state.
+    const site = req.headers["sec-fetch-site"]
+    if (site !== undefined && site !== "same-origin" && site !== "none")
+      return respond(res, 403, page("Blocked", "Cross-site request."))
+    if (!readOnly && req.headers.origin !== `http://${req.headers.host}`)
+      return respond(res, 403, page("Blocked", "Cross-site request."))
+    if (blockedRoute(canonical, method))
+      return respond(res, 403, page("Not available from a phone", "Do this in LocalCode on your Mac."))
 
     const headers: http.OutgoingHttpHeaders = { ...req.headers }
-    delete headers.cookie
-    delete headers.authorization
-    delete headers["proxy-authorization"]
+    for (const name of String(req.headers.connection ?? "").split(",")) delete headers[name.trim().toLowerCase()]
+    for (const name of DROPPED_REQUEST_HEADERS) delete headers[name]
     headers.host = upstream.host
     if (headers.origin) headers.origin = upstream.origin
     if (input.authorization) headers.authorization = input.authorization
     const forward = http.request(
-      { host: upstream.hostname, port: upstream.port, method, path: url.pathname + url.search, headers },
+      { host: upstream.hostname, port: upstream.port, method, path: raw, headers },
       (reply) => {
         const out: http.OutgoingHttpHeaders = { ...reply.headers, ...SECURITY_HEADERS }
+        for (const name of DROPPED_RESPONSE_HEADERS) delete out[name]
         out["content-security-policy"] = lockPolicy(reply.headers["content-security-policy"] as string | undefined)
-        delete out["content-security-policy-report-only"]
-        delete out["www-authenticate"]
-        delete out["access-control-allow-origin"]
-        delete out["access-control-allow-credentials"]
         res.writeHead(reply.statusCode ?? 502, out)
         reply.pipe(res)
       },
     )
     track(device.id, req.socket)
-    forward.on("error", () => (res.headersSent ? res.destroy() : respond(res, 502, page("LocalCode is not responding", ""))))
+    forward.on("error", () => respond(res, 502, page("LocalCode is not responding", "")))
+    res.on("close", () => forward.destroy())
     req.pipe(forward)
   }
 
-  const track = (id: string, socket: import("node:net").Socket) => {
+  const track = (id: string, socket: Socket) => {
     const set = sockets.get(id) ?? new Set()
     if (set.has(socket)) return
     set.add(socket)
@@ -229,12 +463,49 @@ export function make(input: {
     socket.once("close", () => set.delete(socket))
   }
 
+  // Identity verdicts per peer address: a pass is trusted for 10 minutes, a refusal re-checked after 30 seconds (so a
+  // transient tailscale error does not lock a device out, and a refused peer cannot make us spawn whois per request).
+  const verdict = (address: string) => {
+    if (isLocal(address)) return Promise.resolve(false)
+    let entry = peers.get(address)
+    if (!entry || entry.until <= now()) {
+      const check = verifyPeer(address).catch(() => false)
+      const fresh = { verdict: check, until: now() + 30_000 }
+      peers.set(address, fresh)
+      void check.then((ok) => {
+        if (ok) fresh.until = now() + 10 * 60_000
+      })
+      entry = fresh
+    }
+    return entry.verdict
+  }
+
+  // Early drop for refused peers and a per-peer connection cap; the per-request check in handle is the real gate.
+  const admit = (socket: Socket) => {
+    const address = peerAddress(socket)
+    const open = (connections.get(address) ?? 0) + 1
+    if (open > MAX_CONNECTIONS_PER_PEER) return void socket.destroy()
+    connections.set(address, open)
+    socket.once("close", () => {
+      const left = (connections.get(address) ?? 1) - 1
+      if (left <= 0) connections.delete(address)
+      else connections.set(address, left)
+    })
+    void verdict(address).then((ok) => {
+      if (!ok) socket.destroy()
+    })
+  }
+
   const listenOn = (host: string, port: number) =>
     new Promise<http.Server>((resolve, reject) => {
-      const server = http.createServer(handle)
+      const server = http.createServer({ maxHeaderSize: 16 * 1024 }, handle)
+      server.maxConnections = MAX_CONNECTIONS
       server.headersTimeout = 15_000
       server.requestTimeout = 0 // the event stream is long-lived
+      server.on("connection", admit)
       server.on("upgrade", (_req, socket) => socket.destroy())
+      server.on("connect", (_req, socket) => socket.destroy())
+      server.on("clientError", (_error, socket) => socket.destroy())
       server.once("error", reject)
       server.listen({ host, port, exclusive: true }, () => {
         server.off("error", reject)
@@ -256,22 +527,15 @@ export function make(input: {
     )
   }
 
-  const bind = async (lan: boolean) => {
-    const all = discover()
-    const chosen = all.filter((address) => address.kind === "tailscale" || (lan && address.kind !== "tailscale"))
-    const ips = [...new Set(chosen.filter((address) => address.kind !== "bonjour").map((address) => address.host))]
+  const bind = async (chosen: ReadonlyArray<Address>) => {
     await closeListeners()
-    if (ips.length === 0) {
-      bound = { port: 0, lan, hosts: new Set(), addresses: [] }
-      return
-    }
     const tryPort = async (port: number) => {
       const opened: http.Server[] = []
       try {
-        for (const ip of ips) {
-          const server = await listenOn(ip, port)
+        for (const address of chosen) {
+          const server = await listenOn(address.host, port)
           opened.push(server)
-          port = (server.address() as import("node:net").AddressInfo).port
+          port = (server.address() as AddressInfo).port
         }
         return { opened, port }
       } catch (error) {
@@ -283,64 +547,104 @@ export function make(input: {
     listeners = result.opened
     bound = {
       port: result.port,
-      lan,
       addresses: chosen,
       hosts: new Set(chosen.map((address) => `${address.host}:${result.port}`.toLowerCase())),
     }
   }
 
-  const state = (): State | undefined =>
-    bound
-      ? { port: bound.port, lan: bound.lan, addresses: bound.addresses, devices: devices.map(publicDevice) }
-      : undefined
+  const state = (problem?: State["problem"]): State => ({
+    port: bound?.port ?? 0,
+    addresses: bound?.addresses ?? [],
+    devices: devices.map(({ id, name, created, lastSeen }) => ({ id, name, created, lastSeen })),
+    requests: livePending()
+      .filter((item) => item.status === "waiting")
+      .map(({ id, name, address }) => ({ id, name, address })),
+    ...(problem ? { problem } : {}),
+  })
+
+  const stop = async () => {
+    pairing = undefined
+    pending = []
+    wrongChecks = 0
+    failures.clear()
+    peers.clear()
+    bound = undefined
+    keepAwake?.kill()
+    keepAwake = undefined
+    await closeListeners()
+    for (const set of sockets.values()) for (const socket of set) socket.destroy()
+    sockets.clear()
+    changed()
+  }
 
   return {
-    state,
-    onPaired: (listener: (device: Device) => void) => {
-      pairedListeners.add(listener)
-      return () => void pairedListeners.delete(listener)
+    state: () => (bound ? state() : undefined),
+    /** Called whenever a device asks to pair or the device list changes. */
+    onChange: (listener: () => void) => {
+      changeListeners.add(listener)
+      return () => void changeListeners.delete(listener)
     },
-    start: async (options: { lan: boolean }) => {
-      const current = discover()
+    start: async (): Promise<State> => {
+      const found = discover()
+      if (found.length === 0) {
+        await stop()
+        return state("no-tailscale")
+      }
+      if (!tailscaleAvailable()) {
+        await stop()
+        return state("no-tailscale-cli")
+      }
       const same =
         bound !== undefined &&
-        bound.lan === options.lan &&
         listeners.length > 0 &&
-        current
-          .filter((address) => address.kind === "tailscale" || (options.lan && address.kind !== "tailscale"))
-          .every((address) => bound!.hosts.has(`${address.host}:${bound!.port}`.toLowerCase()))
-      if (!same) await bind(options.lan)
+        found.length === bound.addresses.length &&
+        found.every((address) => bound!.hosts.has(`${address.host}:${bound!.port}`.toLowerCase()))
+      if (!same) await bind(found)
       // Keep the Mac from idle-sleeping while a phone may be driving it; ends with sharing or this process.
-      if (!keepAwake && process.platform === "darwin" && listeners.length > 0)
+      if (!keepAwake && process.platform === "darwin")
         keepAwake = spawn("/usr/bin/caffeinate", ["-i", "-w", String(process.pid)], { stdio: "ignore" })
-      return state()!
+      return state()
     },
     pair: () => {
       const code = randomBytes(16).toString("base64url")
-      pairing = { hash: sha256(code), expires: Date.now() + PAIRING_TTL_MS }
-      failures = 0
+      pairing = { hash: sha256(code), expires: now() + PAIRING_TTL_MS }
       return { code, expiresIn: PAIRING_TTL_MS / 1000 }
     },
-    revoke: (id?: string) => {
-      const removed = devices.filter((device) => id === undefined || device.id === id)
-      devices = devices.filter((device) => id !== undefined && device.id !== id)
-      persist()
-      for (const device of removed) {
-        for (const socket of sockets.get(device.id) ?? []) socket.destroy()
-        sockets.delete(device.id)
+    /** Approves the waiting request whose phone shows these six digits. Three wrong tries deny every request. */
+    approve: (digits: string): ApproveResult => {
+      const typed = Buffer.from(digits.replace(/\D/g, ""))
+      const request = livePending().find(
+        (item) => item.status === "waiting" && safeEqual(Buffer.from(item.check), typed),
+      )
+      if (request) {
+        request.status = "approved"
+        wrongChecks = 0
+        changed()
+        return "approved"
       }
+      wrongChecks++
+      if (wrongChecks >= MAX_WRONG_CHECKS) {
+        pending = []
+        wrongChecks = 0
+        changed()
+        return "denied"
+      }
+      return "wrong"
     },
-    stop: async () => {
+    /** Ends the pairing code as soon as /remote closes, so a code on a screen that is gone stops working. */
+    cancelPairing: () => {
       pairing = undefined
-      bound = undefined
-      for (const device of devices.filter((item) => item.via === "lan"))
-        for (const socket of sockets.get(device.id) ?? []) socket.destroy()
-      devices = devices.filter((device) => device.via === "tailscale")
-      keepAwake?.kill()
-      keepAwake = undefined
-      await closeListeners()
-      sockets.clear()
     },
+    deny: (id: string) => {
+      pending = pending.filter((item) => item.id !== id)
+      changed()
+    },
+    revoke: () => {
+      write(() => [])
+      for (const id of [...sockets.keys()]) cut(id)
+      changed()
+    },
+    stop,
   }
 }
 
@@ -350,50 +654,75 @@ export function basicAuthorization(auth: { readonly username: string; readonly p
   return auth ? `Basic ${Buffer.from(`${auth.username}:${auth.password}`).toString("base64")}` : undefined
 }
 
-// Every address a phone could reach this machine on, best first: Tailscale works from anywhere and is encrypted, a
-// private LAN address works on the same Wi-Fi, and the Bonjour name survives a DHCP address change.
+/** This Mac's Tailscale IPv4 addresses (100.64.0.0/10). */
 export function addresses(): ReadonlyArray<Address> {
   const found: Address[] = []
-  for (const entries of Object.values(os.networkInterfaces())) {
-    for (const entry of entries ?? []) {
-      if (entry.internal || entry.family !== "IPv4") continue
-      if (isTailscale(entry.address)) found.push({ kind: "tailscale", host: entry.address })
-      else if (isPrivate(entry.address)) found.push({ kind: "lan", host: entry.address })
-    }
-  }
-  const name = bonjourName()
-  if (name && found.some((address) => address.kind === "lan")) found.push({ kind: "bonjour", host: name })
-  const rank = { tailscale: 0, lan: 1, bonjour: 2 } as const
-  return found
-    .filter((item, index) => found.findIndex((other) => other.host === item.host) === index)
-    .sort((a, b) => rank[a.kind] - rank[b.kind])
-}
-
-function bonjourName() {
-  if (process.platform === "darwin") {
-    try {
-      const name = execFileSync("/usr/sbin/scutil", ["--get", "LocalHostName"], { encoding: "utf8", timeout: 2000 })
-      if (name.trim()) return `${name.trim().toLowerCase()}.local`
-    } catch {}
-  }
-  const host = os.hostname().toLowerCase()
-  return host.endsWith(".local") ? host : undefined
-}
-
-function octets(address: string) {
-  return address.split(".").map(Number)
+  for (const entries of Object.values(os.networkInterfaces()))
+    for (const entry of entries ?? [])
+      if (!entry.internal && entry.family === "IPv4" && isTailscale(entry.address))
+        found.push({ kind: "tailscale", host: entry.address })
+  return found.filter((item, index) => found.findIndex((other) => other.host === item.host) === index)
 }
 
 export function isTailscale(address: string) {
-  const [a, b] = octets(address)
-  return a === 100 && b !== undefined && b >= 64 && b <= 127
+  const parts = address.split(".").map(Number)
+  return parts.length === 4 && parts[0] === 100 && parts[1]! >= 64 && parts[1]! <= 127
 }
 
-export function isPrivate(address: string) {
-  const [a, b] = octets(address)
-  if (a === 10) return true
-  if (a === 192 && b === 168) return true
-  return a === 172 && b !== undefined && b >= 16 && b <= 31
+const TAILSCALE_CLI = [
+  "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+  "/opt/homebrew/bin/tailscale",
+  "/usr/local/bin/tailscale",
+  "/usr/bin/tailscale",
+]
+
+// Only a binary owned by root or this user and writable by nobody else, after resolving symlinks: a tailscale planted
+// in a shared directory (e.g. an admin-writable Homebrew bin) could otherwise vouch for any peer.
+function tailscaleCLI() {
+  const uid = process.getuid?.()
+  for (const candidate of TAILSCALE_CLI) {
+    try {
+      const real = realpathSync(candidate)
+      const info = statSync(real)
+      if (!info.isFile()) continue
+      if (info.uid !== 0 && info.uid !== uid) continue
+      if (info.mode & 0o022) continue
+      return real
+    } catch {}
+  }
+  return undefined
+}
+
+function tailscaleJSON(args: string[]) {
+  const cli = tailscaleCLI()
+  if (!cli) return Promise.reject(new Error("tailscale CLI not found"))
+  return new Promise<any>((resolve, reject) =>
+    execFile(cli, args, { timeout: 5000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+      if (error) return reject(error)
+      try {
+        resolve(JSON.parse(stdout))
+      } catch (cause) {
+        reject(cause)
+      }
+    }),
+  )
+}
+
+/** True only when the peer at this Tailscale address is signed in as the same Tailscale user as this Mac. */
+export async function sameTailscaleUser(address: string) {
+  if (!isTailscale(address)) return false
+  const [status, peer] = await Promise.all([
+    tailscaleJSON(["status", "--json", "--peers=false"]),
+    tailscaleJSON(["whois", "--json", address]),
+  ])
+  return sameUser(status, peer)
+}
+
+// A shared-in node keeps its sharer's identity, so it never matches; a tagged node has no user, so it never matches.
+export function sameUser(status: any, whois: any) {
+  const self = status?.Self?.UserID
+  const owner = whois?.Node?.Tags?.length ? undefined : (whois?.UserProfile?.ID ?? whois?.Node?.User)
+  return self !== undefined && self !== 0 && owner !== undefined && String(owner) === String(self)
 }
 
 export function deviceName(agent: string | undefined) {
@@ -406,17 +735,51 @@ export function deviceName(agent: string | undefined) {
         ? "Android phone"
         : /Macintosh/.test(ua)
           ? "Mac"
-          : "Browser"
+          : "browser"
   const browser = /CriOS|Chrome/.test(ua) ? "Chrome" : /FxiOS|Firefox/.test(ua) ? "Firefox" : /Safari/.test(ua) ? "Safari" : ""
   return browser ? `${device} (${browser})` : device
 }
 
-export function cookie(header: string | undefined, name: string) {
+// The path as the server will route it: percent-decoded (repeatedly, so double encoding cannot hide a segment),
+// slashes collapsed, dot segments resolved, case-folded, no trailing slash. undefined when it cannot be decoded.
+export function canonicalPath(path: string): string | undefined {
+  let current = path
+  for (let i = 0; i < 4; i++) {
+    let next: string
+    try {
+      next = decodeURIComponent(current)
+    } catch {
+      return undefined
+    }
+    if (next === current) break
+    current = next
+  }
+  // Control characters, backslashes and ";" (the router ends a path at ";") are refused rather than interpreted.
+  if (/[\u0000-\u001f\\;]/.test(current)) return undefined
+  const out: string[] = []
+  for (const segment of current.split("/")) {
+    if (segment === "" || segment === ".") continue
+    if (segment === "..") out.pop()
+    else out.push(segment.toLowerCase())
+  }
+  return "/" + out.join("/")
+}
+
+export function cookies(header: string | undefined, name: string) {
+  const values: string[] = []
   for (const part of (header ?? "").split(";")) {
     const index = part.indexOf("=")
-    if (index > 0 && part.slice(0, index).trim() === name) return part.slice(index + 1).trim()
+    if (index > 0 && part.slice(0, index).trim() === name) values.push(part.slice(index + 1).trim())
   }
-  return undefined
+  return values.slice(0, 8)
+}
+
+// Every address this Mac answers on. A connection from one of them is a local process, not a phone.
+export function localAddresses() {
+  const found = new Set<string>(["127.0.0.1", "::1"])
+  for (const entries of Object.values(os.networkInterfaces()))
+    for (const entry of entries ?? []) found.add(entry.address.replace(/^::ffff:/, ""))
+  return found
 }
 
 function sha256(value: string) {
@@ -427,44 +790,66 @@ function safeEqual(a: Buffer, b: Buffer) {
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
-function publicDevice(device: StoredDevice): Device {
-  return { id: device.id, name: device.name, created: device.created, via: device.via }
-}
-
 function page(title: string, body: string) {
   const escape = (value: string) => value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>LocalCode</title><style>body{font:17px -apple-system,system-ui,sans-serif;background:#0f1113;color:#f2f4f5;margin:0;padding:max(48px,env(safe-area-inset-top)) 24px;}h1{font-size:22px}p{color:#aab}</style></head><body><h1>${escape(title)}</h1><p>${escape(body)}</p></body></html>`
 }
 
-// A notification on the Mac for every new device, so a pairing the owner did not make is visible.
+// A notification on the Mac for every pairing request, so one the owner did not start is visible. The message is an
+// argument to the script, never part of its source.
 function notify(message: string) {
   if (process.platform !== "darwin") return
-  const script = `display notification ${JSON.stringify(message)} with title "LocalCode remote control"`
-  execFile("/usr/bin/osascript", ["-e", script], { timeout: 5000 }, () => {})
+  execFile(
+    "/usr/bin/osascript",
+    [
+      "-e",
+      "on run argv",
+      "-e",
+      'display notification (item 1 of argv) with title "LocalCode remote control"',
+      "-e",
+      "end run",
+      message,
+    ],
+    { timeout: 5000 },
+    () => {},
+  )
 }
 
-export type DeviceStore = {
-  readonly load: () => StoredDevice[]
-  readonly save: (list: ReadonlyArray<StoredDevice>) => void
-}
-
-// Paired devices: only token hashes are stored. macOS keeps them in the login Keychain; elsewhere a 0600 file.
+// Paired devices: only token hashes. macOS keeps them in the login Keychain; elsewhere a 0600 file.
 function deviceStore(): DeviceStore {
   const file = path.join(os.homedir(), ".local", "share", "localcode-agent", "remote-devices.json")
   const parse = (text: string): StoredDevice[] => {
     try {
       const value = JSON.parse(text)
-      return Array.isArray(value)
-        ? value.filter(
-            (item) => typeof item?.hash === "string" && /^[0-9a-f]{64}$/.test(item.hash) && item.via === "tailscale",
-          )
-        : []
+      if (!Array.isArray(value)) return []
+      return value
+        .filter(
+          (item) =>
+            typeof item?.hash === "string" &&
+            /^[0-9a-f]{64}$/.test(item.hash) &&
+            typeof item.id === "string" &&
+            typeof item.name === "string" &&
+            Number.isFinite(item.created) &&
+            Number.isFinite(item.lastSeen) &&
+            typeof item.peer === "string" &&
+            isTailscale(item.peer),
+        )
+        .map((item) => ({
+          id: String(item.id).slice(0, 32),
+          name: String(item.name).slice(0, 64),
+          created: item.created,
+          lastSeen: item.lastSeen,
+          hash: item.hash,
+          peer: item.peer,
+        }))
     } catch {
       return []
     }
   }
   if (process.platform === "darwin")
     return {
+      // Read fresh each time: writes merge with what other LocalCode windows stored. Reads are rare (start-up, one a
+      // minute, and before each write).
       load: () => {
         try {
           return parse(
@@ -478,18 +863,14 @@ function deviceStore(): DeviceStore {
           return []
         }
       },
-      save: (list: ReadonlyArray<StoredDevice>) => {
+      // Synchronous so writes land in order. Only hashes and labels pass through argv; none of it signs anyone in.
+      save: (list) => {
         try {
-          if (list.length === 0) {
-            execFileSync("/usr/bin/security", ["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT], {
-              stdio: "ignore",
-              timeout: 5000,
-            })
-            return
-          }
           execFileSync(
             "/usr/bin/security",
-            ["add-generic-password", "-U", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w", JSON.stringify(list)],
+            list.length === 0
+              ? ["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT]
+              : ["add-generic-password", "-U", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w", JSON.stringify(list)],
             { stdio: "ignore", timeout: 5000 },
           )
         } catch {}
@@ -503,7 +884,7 @@ function deviceStore(): DeviceStore {
         return []
       }
     },
-    save: (list: ReadonlyArray<StoredDevice>) => {
+    save: (list) => {
       mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
       writeFileSync(file, JSON.stringify(list), { mode: 0o600 })
       chmodSync(file, 0o600)

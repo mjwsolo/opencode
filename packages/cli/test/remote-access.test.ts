@@ -1,22 +1,51 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import http from "node:http"
+import net from "node:net"
 import type { AddressInfo } from "node:net"
 import { RemoteAccess } from "../src/services/remote-access"
 
 const SECRET = "server-password-never-leaves"
 const AUTH = RemoteAccess.basicAuthorization({ username: "opencode", password: SECRET })!
+const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Safari/604.1"
 
 let upstream: http.Server
-let seen: http.IncomingHttpHeaders[] = []
+let seen: { url?: string; headers: http.IncomingHttpHeaders }[] = []
 let remote: RemoteAccess.Host
 let saved: RemoteAccess.StoredDevice[] = []
+let notes: string[] = []
+let peerOK = true
+let peerDelay = 0
+let localPeer = false
+let clock = Date.now()
 let base = ""
+
+function makeRemote(target: string) {
+  return RemoteAccess.make({
+    target,
+    authorization: AUTH,
+    store: { load: () => saved, save: (list) => void (saved = [...list]) },
+    discover: () => [{ kind: "tailscale", host: "127.0.0.1" }],
+    verifyPeer: async () => {
+      if (peerDelay) await new Promise((resolve) => setTimeout(resolve, peerDelay))
+      return peerOK
+    },
+    tailscaleAvailable: () => true,
+    notify: (message) => void notes.push(message),
+    now: () => clock,
+    isLocal: () => localPeer,
+  })
+}
 
 beforeEach(async () => {
   seen = []
   saved = []
+  notes = []
+  peerOK = true
+  peerDelay = 0
+  localPeer = false
+  clock = Date.now()
   upstream = http.createServer((req, res) => {
-    seen.push(req.headers)
+    seen.push({ url: req.url, headers: req.headers })
     if (req.headers.authorization !== AUTH) {
       res.writeHead(401, { "www-authenticate": 'Basic realm="x"' })
       return res.end()
@@ -27,18 +56,17 @@ beforeEach(async () => {
       setTimeout(() => res.end("data: two\n\n"), 50)
       return
     }
-    res.writeHead(200, { "content-type": "application/json", "access-control-allow-origin": "*" })
-    res.end(JSON.stringify({ path: req.url, method: req.method, echo: SECRET.length }))
+    res.writeHead(200, {
+      "content-type": "application/json",
+      "access-control-allow-origin": "*",
+      "set-cookie": "upstream=1",
+      "content-security-policy": "default-src 'self'; connect-src * data:; img-src https:",
+    })
+    res.end(JSON.stringify({ path: req.url, method: req.method }))
   })
   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve))
-  remote = RemoteAccess.make({
-    target: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`,
-    authorization: AUTH,
-    store: { load: () => saved, save: (list) => void (saved = [...list]) },
-    discover: () => [{ kind: "lan", host: "127.0.0.1" }],
-    notify: () => {},
-  })
-  const state = await remote.start({ lan: true })
+  remote = makeRemote(`http://127.0.0.1:${(upstream.address() as AddressInfo).port}`)
+  const state = await remote.start()
   base = `http://127.0.0.1:${state.port}`
 })
 
@@ -47,78 +75,216 @@ afterEach(async () => {
   await new Promise<void>((resolve) => upstream.close(() => resolve()))
 })
 
-async function pairDevice() {
-  const { code } = remote.pair()
-  const response = await fetch(`${base}/auth/connect/${code}`, {
-    redirect: "manual",
-    headers: { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1" },
-  })
-  const cookie = response.headers.get("set-cookie") ?? ""
-  return { response, cookie: cookie.split(";")[0]!, raw: cookie, code }
+async function redeem(code: string) {
+  return fetch(`${base}/auth/connect/${code}`, { redirect: "manual", headers: { "user-agent": IPHONE } })
 }
 
-describe("remote access", () => {
-  test("only listens on the chosen addresses, and only after start", async () => {
+async function pairDevice(options: { approve?: boolean } = {}) {
+  const { code } = remote.pair()
+  const first = await redeem(code)
+  const wait = first.headers.get("location") ?? ""
+  const digits = await checkDigits(wait)
+  if (options.approve !== false) expect(remote.approve(digits)).toBe("approved")
+  const second = await fetch(`${base}${wait}`, { redirect: "manual" })
+  const raw = second.headers.get("set-cookie") ?? ""
+  return { first, second, wait, raw, cookie: raw.split(";")[0]!, code }
+}
+
+// The six digits the phone's wait page shows, as the owner would read them off the iPhone.
+async function checkDigits(wait: string) {
+  const body = await (await fetch(`${base}${wait}`, { redirect: "manual" })).text()
+  return body.match(/Type (\d{3}) (\d{3}) on your Mac/)!.slice(1).join("")
+}
+
+function rawRequest(lines: string) {
+  const port = Number(new URL(base).port)
+  return new Promise<string>((resolve) => {
+    const socket = net.connect(port, "127.0.0.1", () => socket.write(lines))
+    let data = ""
+    socket.on("data", (chunk) => (data += chunk.toString()))
+    socket.on("close", () => resolve(data))
+    socket.on("error", () => resolve(data || "error"))
+    setTimeout(() => socket.destroy(), 1500)
+  })
+}
+
+describe("network and identity", () => {
+  test("nothing listens before start or after stop", async () => {
     await remote.stop()
     expect(await fetch(base).catch(() => "refused")).toBe("refused")
-    const off = await remote.start({ lan: false })
-    // No Tailscale address and Wi-Fi not opted in: nothing is opened.
-    expect(off.addresses).toEqual([])
-    expect(off.port).toBe(0)
   })
 
-  test("an unpaired browser gets no access and no server credentials", async () => {
+  test("without Tailscale it refuses to share and says why", async () => {
+    await remote.stop()
+    const none = RemoteAccess.make({ target: base, discover: () => [], store: { load: () => [], save: () => {} } })
+    expect((await none.start()).problem).toBe("no-tailscale")
+    expect(none.state()).toBeUndefined()
+    const nocli = RemoteAccess.make({
+      target: base,
+      discover: () => [{ kind: "tailscale", host: "127.0.0.1" }],
+      tailscaleAvailable: () => false,
+      store: { load: () => [], save: () => {} },
+    })
+    expect((await nocli.start()).problem).toBe("no-tailscale-cli")
+  })
+
+  test("a peer that is not the owner's own Tailscale device is dropped before HTTP", async () => {
+    await remote.stop()
+    peerOK = false
+    const state = await remote.start()
+    base = `http://127.0.0.1:${state.port}`
+    expect(await fetch(`${base}/`).then((r) => r.status).catch(() => "dropped")).toBe("dropped")
+  })
+
+  test("a refused peer gets nothing even when the identity check is slow (no fail-open window)", async () => {
+    await remote.stop()
+    peerOK = false
+    peerDelay = 300
+    const state = await remote.start()
+    base = `http://127.0.0.1:${state.port}`
+    const { code } = remote.pair()
+    const host = new URL(base).host
+    const reply = await rawRequest(`GET /auth/connect/${code} HTTP/1.1\r\nHost: ${host}\r\n\r\nGET /api/x HTTP/1.1\r\nHost: ${host}\r\n\r\n`)
+    expect(reply).toBe("")
+    expect(remote.state()!.requests).toHaveLength(0)
+    expect(seen).toHaveLength(0)
+  })
+
+  test("connections from this Mac's own addresses are refused", async () => {
+    localPeer = true
+    expect(await fetch(`${base}/`).then((r) => r.status).catch(() => "dropped")).toBe("dropped")
+  })
+
+  test("Tailscale identity: same user only, never tagged or shared nodes", () => {
+    const self = { Self: { UserID: 42 } }
+    expect(RemoteAccess.sameUser(self, { UserProfile: { ID: 42 }, Node: { User: 42 } })).toBe(true)
+    expect(RemoteAccess.sameUser(self, { UserProfile: { ID: 7 }, Node: { User: 7 } })).toBe(false)
+    expect(RemoteAccess.sameUser(self, { UserProfile: { ID: 42 }, Node: { User: 42, Tags: ["tag:server"] } })).toBe(false)
+    expect(RemoteAccess.sameUser({ Self: {} }, { UserProfile: { ID: 42 } })).toBe(false)
+    expect(RemoteAccess.sameUser({ Self: { UserID: 0 } }, { UserProfile: { ID: 0 } })).toBe(false)
+    expect(RemoteAccess.isTailscale("100.101.102.103")).toBe(true)
+    expect(RemoteAccess.isTailscale("100.63.0.1")).toBe(false)
+    expect(RemoteAccess.isTailscale("10.1.2.3")).toBe(false)
+  })
+})
+
+describe("pairing", () => {
+  test("a valid code only files a request; nothing signs in until the owner approves", async () => {
+    const { code } = remote.pair()
+    const first = await redeem(code)
+    expect(first.status).toBe(303)
+    expect(first.headers.get("set-cookie")).toBeNull()
+    const wait = first.headers.get("location")!
+    const waiting = await fetch(`${base}${wait}`, { redirect: "manual" })
+    expect(waiting.status).toBe(200)
+    expect(waiting.headers.get("refresh")).toBe("2")
+    expect(waiting.headers.get("set-cookie")).toBeNull()
+    expect(remote.state()!.requests.map((r) => r.name)).toEqual(["iPhone (Safari)"])
+    expect(notes).toHaveLength(1)
+  })
+
+  test("approval signs the phone in with a hardened cookie; only the hash is stored", async () => {
+    const { second, raw, cookie } = await pairDevice()
+    expect(second.status).toBe(303)
+    expect(second.headers.get("location")).toBe("/")
+    expect(raw).toContain("HttpOnly")
+    expect(raw).toContain("SameSite=Strict")
+    expect(raw).toContain("Max-Age=")
+    const token = cookie.split("=")[1]!
+    expect(token.length).toBeGreaterThanOrEqual(43)
+    expect(saved).toHaveLength(1)
+    expect(JSON.stringify(saved)).not.toContain(token)
+    expect((await fetch(`${base}/api/x`, { headers: { cookie } })).status).toBe(200)
+  })
+
+  test("approval needs the six digits shown on the phone; wrong digits never approve, three wrong deny", async () => {
+    const { code } = remote.pair()
+    const wait = (await redeem(code)).headers.get("location")!
+    const digits = await checkDigits(wait)
+    const wrong = digits === "000000" ? "000001" : "000000"
+    expect(remote.approve("y")).toBe("wrong")
+    expect(remote.approve(wrong)).toBe("wrong")
+    expect(remote.approve(wrong)).toBe("denied")
+    expect(remote.state()!.requests).toHaveLength(0)
+    expect(remote.approve(digits)).toBe("wrong")
+    expect((await fetch(`${base}${wait}`, { redirect: "manual" })).status).toBe(403)
+  })
+
+  test("closing /remote ends the pairing code", async () => {
+    const { code } = remote.pair()
+    remote.cancelPairing()
+    expect((await redeem(code)).status).toBe(403)
+  })
+
+  test("denial ends the request", async () => {
+    const { code } = remote.pair()
+    const wait = (await redeem(code)).headers.get("location")!
+    remote.deny(remote.state()!.requests[0]!.id)
+    const response = await fetch(`${base}${wait}`, { redirect: "manual" })
+    expect(response.status).toBe(403)
+    expect(response.headers.get("set-cookie")).toBeNull()
+    expect(saved).toHaveLength(0)
+  })
+
+  test("an unanswered request expires", async () => {
+    const { code } = remote.pair()
+    const wait = (await redeem(code)).headers.get("location")!
+    clock += 3 * 60 * 1000
+    expect((await fetch(`${base}${wait}`, { redirect: "manual" })).status).toBe(403)
+  })
+
+  test("a code works once", async () => {
+    const { code } = await pairDevice()
+    expect((await redeem(code)).status).toBe(403)
+  })
+
+  test("a code expires after 5 minutes", async () => {
+    const { code } = remote.pair()
+    clock += 5 * 60 * 1000 + 1
+    expect((await redeem(code)).status).toBe(403)
+  })
+
+  test("wrong codes are throttled per address; a new sharing session clears it", async () => {
+    const { code } = remote.pair()
+    for (let i = 0; i < 10; i++) await redeem(`${"A".repeat(20)}${i}`)
+    expect((await redeem(code)).status).toBe(429)
+    await remote.stop()
+    const state = await remote.start()
+    base = `http://127.0.0.1:${state.port}`
+    expect((await redeem(remote.pair().code)).status).toBe(303)
+  })
+})
+
+describe("requests", () => {
+  test("an unpaired browser gets nothing and no server credentials", async () => {
     const response = await fetch(`${base}/api/session`)
     expect(response.status).toBe(401)
     expect(seen).toHaveLength(0)
     expect(response.headers.get("www-authenticate")).toBeNull()
   })
 
-  test("a forged Authorization header is not passed through", async () => {
-    const response = await fetch(`${base}/api/session`, { headers: { authorization: AUTH } })
-    expect(response.status).toBe(401)
+  test("a forged Authorization header does not get through", async () => {
+    expect((await fetch(`${base}/api/session`, { headers: { authorization: AUTH } })).status).toBe(401)
     expect(seen).toHaveLength(0)
-  })
-
-  test("pairing sets a hardened device cookie and stores only its hash", async () => {
-    const { response, raw, cookie } = await pairDevice()
-    expect(response.status).toBe(303)
-    expect(response.headers.get("location")).toBe("/")
-    expect(response.headers.get("referrer-policy")).toBe("no-referrer")
-    expect(raw).toContain("HttpOnly")
-    expect(raw).toContain("SameSite=Strict")
-    const token = cookie.split("=")[1]!
-    expect(token.length).toBeGreaterThanOrEqual(43)
-    // Paired over the plain-HTTP LAN: a session cookie, kept in memory only.
-    expect(raw).not.toContain("Max-Age")
-    expect(saved).toHaveLength(0)
-    expect(remote.state()!.devices.map((device) => [device.name, device.via])).toEqual([["iPhone (Safari)", "lan"]])
-  })
-
-  test("a pairing link works once", async () => {
-    const first = await pairDevice()
-    const again = await fetch(`${base}/auth/connect/${first.code}`, { redirect: "manual" })
-    expect(again.status).toBe(403)
-    expect(again.headers.get("set-cookie")).toBeNull()
-  })
-
-  test("a wrong pairing code fails, and repeated guesses lock pairing", async () => {
-    const { code } = remote.pair()
-    for (let i = 0; i < 20; i++) await fetch(`${base}/auth/connect/${"A".repeat(22)}${i}`, { redirect: "manual" })
-    const locked = await fetch(`${base}/auth/connect/${code}`, { redirect: "manual" })
-    expect(locked.status).toBe(403)
   })
 
   test("a paired device reaches the server with injected credentials and never sees them", async () => {
     const { cookie } = await pairDevice()
-    const response = await fetch(`${base}/api/session?x=1`, { headers: { cookie } })
+    const response = await fetch(`${base}/api/session?x=1`, {
+      headers: { cookie, "x-forwarded-for": "1.2.3.4", forwarded: "for=1.2.3.4" },
+    })
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ path: "/api/session?x=1", method: "GET", echo: SECRET.length })
-    expect(seen[0]!.authorization).toBe(AUTH)
-    expect(seen[0]!.cookie).toBeUndefined()
+    expect(await response.json()).toEqual({ path: "/api/session?x=1", method: "GET" })
+    const last = seen.at(-1)!.headers
+    expect(last.authorization).toBe(AUTH)
+    expect(last.cookie).toBeUndefined()
+    expect(last["x-forwarded-for"]).toBeUndefined()
+    expect(last.forwarded).toBeUndefined()
+    expect(response.headers.get("set-cookie")).toBeNull()
     expect(response.headers.get("access-control-allow-origin")).toBeNull()
     expect(response.headers.get("x-frame-options")).toBe("DENY")
     expect(response.headers.get("content-security-policy")).toContain("connect-src 'self'")
+    expect(response.headers.get("content-security-policy")).not.toContain("https:")
   })
 
   test("the event stream passes through as it is written", async () => {
@@ -127,116 +293,156 @@ describe("remote access", () => {
     expect(await response.text()).toBe("data: one\n\ndata: two\n\n")
   })
 
-  test("rejects other Host names (DNS rebinding)", async () => {
+  test("other Host names are refused (DNS rebinding)", async () => {
     const { cookie } = await pairDevice()
-    const port = new URL(base).port
-    const status = await new Promise<number>((resolve) =>
-      http
-        .get({ host: "127.0.0.1", port, path: "/api/session", headers: { host: `evil.example:${port}`, cookie } }, (res) =>
-          resolve(res.statusCode ?? 0),
-        )
-        .end(),
+    const reply = await rawRequest(`GET /api/x HTTP/1.1\r\nHost: evil.example\r\nCookie: ${cookie}\r\n\r\n`)
+    expect(reply).toStartWith("HTTP/1.1 421")
+  })
+
+  test("absolute-form, protocol-relative and backslash targets are refused", async () => {
+    const { cookie } = await pairDevice()
+    const host = new URL(base).host
+    for (const target of [`http://${host}/api/x`, "//api/x", "/api\\x", "*"]) {
+      const reply = await rawRequest(`GET ${target} HTTP/1.1\r\nHost: ${host}\r\nCookie: ${cookie}\r\n\r\n`)
+      expect(reply.slice(0, 12)).not.toBe("HTTP/1.1 200")
+    }
+    expect(seen).toHaveLength(0)
+  })
+
+  test("cross-site and other-port requests are refused (Fetch Metadata, Origin)", async () => {
+    const { cookie } = await pairDevice()
+    expect((await fetch(`${base}/api/x`, { headers: { cookie, "sec-fetch-site": "same-site" } })).status).toBe(403)
+    expect((await fetch(`${base}/api/x`, { headers: { cookie, "sec-fetch-site": "cross-site" } })).status).toBe(403)
+    const post = (headers: Record<string, string>) =>
+      fetch(`${base}/api/x`, { method: "POST", headers: { cookie, ...headers }, body: "{}" }).then((r) => r.status)
+    expect(await post({ origin: "http://evil.example" })).toBe(403)
+    expect(await post({ origin: "http://127.0.0.1:3000" })).toBe(403)
+    expect(await post({ origin: "null" })).toBe(403)
+    expect(await post({})).toBe(403)
+    expect(await post({ origin: base, "sec-fetch-site": "same-origin" })).toBe(200)
+  })
+
+  test("the server's sign-in and pairing endpoints stay out of reach however they are spelled", async () => {
+    const { cookie } = await pairDevice()
+    const before = seen.length
+    for (const path of [
+      "/api/pair",
+      "/API/Pair",
+      "/api/pair/",
+      "/api//pair",
+      "/api/./pair",
+      "/api/x/../pair",
+      "/api/%70air",
+      "/api/%2570air",
+      "/api/pair;x",
+      "/auth/connect/abcdefghijklmnopqrstuvwxyz",
+      "/AUTH/anything",
+      "/api/debug/heap-dump",
+      "/api/credential",
+      "/api/plugin/update",
+      "/api/experimental/mcp/evil",
+      "/api/experimental/integration/wellknown",
+      "/api/integration/x/connect/command",
+      "/api/experimental/config",
+      "/api/experimental/persistent-pty/handoff",
+    ]) {
+      const response = await fetch(`${base}${path}`, { method: "POST", headers: { cookie, origin: base } })
+      expect([400, 403]).toContain(response.status)
+    }
+    expect(seen.length).toBe(before)
+  })
+
+  test("reads and normal writes still reach the server", async () => {
+    const { cookie } = await pairDevice()
+    const get = (path: string) => fetch(`${base}${path}`, { headers: { cookie } }).then((r) => r.status)
+    expect(await get("/api/credential")).toBe(200)
+    expect(await get("/api/config")).toBe(200)
+    const post = (path: string) =>
+      fetch(`${base}${path}`, { method: "POST", headers: { cookie, origin: base }, body: "{}" }).then((r) => r.status)
+    expect(await post("/api/session/abc/message")).toBe(200)
+    expect(await post("/api/experimental/mcp/github/connect")).toBe(200)
+  })
+
+  test("a sign-in only works from the Tailscale address it paired from", async () => {
+    const { cookie } = await pairDevice()
+    saved = saved.map((device) => ({ ...device, peer: "100.100.100.100" }))
+    clock += 61_000
+    expect((await fetch(`${base}/api/x`, { headers: { cookie } })).status).toBe(401)
+  })
+
+  test("a sign-out in another LocalCode window reaches this one within a minute", async () => {
+    const { cookie } = await pairDevice()
+    saved = []
+    clock += 61_000
+    expect((await fetch(`${base}/api/x`, { headers: { cookie } })).status).toBe(401)
+  })
+
+  test("websocket upgrades and CONNECT are refused", async () => {
+    const { cookie } = await pairDevice()
+    const host = new URL(base).host
+    const upgrade = await rawRequest(
+      `GET /api/pty HTTP/1.1\r\nHost: ${host}\r\nCookie: ${cookie}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`,
     )
-    expect(status).toBe(421)
+    expect(upgrade).not.toContain("101")
+    const connect = await rawRequest(`CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n`)
+    expect(connect).not.toContain("200")
   })
 
-  test("state-changing requests must come from the same origin (CSRF)", async () => {
+  test("a cookie tossed in from another port neither signs in nor signs the owner out", async () => {
     const { cookie } = await pairDevice()
-    const cross = await fetch(`${base}/api/session`, {
-      method: "POST",
-      headers: { cookie, origin: "http://evil.example" },
-      body: "{}",
-    })
-    expect(cross.status).toBe(403)
-    const missing = await fetch(`${base}/api/session`, { method: "POST", headers: { cookie }, body: "{}" })
-    expect(missing.status).toBe(403)
-    const same = await fetch(`${base}/api/session`, { method: "POST", headers: { cookie, origin: base }, body: "{}" })
-    expect(same.status).toBe(200)
+    expect((await fetch(`${base}/api/x`, { headers: { cookie: `localcode_remote=forged; ${cookie}` } })).status).toBe(200)
+    expect((await fetch(`${base}/api/x`, { headers: { cookie: "localcode_remote=forged" } })).status).toBe(401)
   })
 
-  test("a paired device cannot mint pairing codes for others", async () => {
-    const { cookie } = await pairDevice()
-    const response = await fetch(`${base}/api/server/pair`, { method: "POST", headers: { cookie, origin: base } })
-    expect(response.status).toBe(403)
-  })
-
-  test("a LAN sign-in ends when sharing stops", async () => {
-    const { cookie } = await pairDevice()
-    await remote.stop()
-    const state = await remote.start({ lan: true })
-    base = `http://127.0.0.1:${state.port}`
-    expect((await fetch(`${base}/api/session`, { headers: { cookie } })).status).toBe(401)
-  })
-
-  test("a stored device is only honoured over Tailscale, and stores no token", async () => {
-    const token = "t".repeat(43)
-    const hash = new Bun.CryptoHasher("sha256").update(token).digest("hex")
-    saved = [{ id: "a", name: "iPhone (Safari)", created: 1, via: "tailscale", hash }]
-    await remote.stop()
-    const again = RemoteAccess.make({
-      target: base,
-      store: { load: () => saved, save: (list) => void (saved = [...list]) },
-      discover: () => [{ kind: "lan", host: "127.0.0.1" }],
-      notify: () => {},
-    })
-    const state = await again.start({ lan: true })
-    // The LAN listener refuses a Tailscale sign-in.
-    const response = await fetch(`http://127.0.0.1:${state.port}/api/session`, {
-      headers: { cookie: `localcode_remote=${token}` },
-    })
-    expect(response.status).toBe(401)
-    expect(again.state()!.devices).toHaveLength(1)
-    await again.stop()
-  })
-
-  test("revoking signs the device out", async () => {
+  test("signing out drops the device and its sign-in", async () => {
     const { cookie } = await pairDevice()
     remote.revoke()
-    expect(remote.state()!.devices).toHaveLength(0)
-    expect((await fetch(`${base}/api/session`, { headers: { cookie } })).status).toBe(401)
+    expect(saved).toHaveLength(0)
+    expect((await fetch(`${base}/api/x`, { headers: { cookie } })).status).toBe(401)
   })
 
-  test("websocket upgrades are refused", async () => {
+  test("a device unused for 30 days expires", async () => {
     const { cookie } = await pairDevice()
-    const port = new URL(base).port
-    const result = await new Promise<string>((resolve) => {
-      const req = http.request({
-        host: "127.0.0.1",
-        port,
-        path: "/api/pty",
-        headers: { connection: "Upgrade", upgrade: "websocket", cookie, host: `127.0.0.1:${port}` },
-      })
-      req.on("upgrade", () => resolve("upgraded"))
-      req.on("error", () => resolve("refused"))
-      req.on("response", () => resolve("response"))
-      req.end()
-    })
-    expect(result).toBe("refused")
+    clock += 31 * 24 * 60 * 60 * 1000
+    expect((await fetch(`${base}/api/x`, { headers: { cookie } })).status).toBe(401)
+    expect(saved).toHaveLength(0)
   })
 })
 
-describe("content security policy", () => {
-  test("only same-origin fetches, keeps the inline-script hash, drops remote origins", () => {
+describe("helpers", () => {
+  test("lockPolicy never loosens: sandbox and 'none' survive", () => {
+    const artifact = RemoteAccess.lockPolicy("sandbox allow-scripts")
+    expect(artifact).toContain("sandbox allow-scripts")
+    const media = RemoteAccess.lockPolicy("default-src 'none'; img-src 'self'; sandbox")
+    expect(media).toContain("script-src 'none'")
+    expect(media).toContain("connect-src 'none'")
+    expect(media).toMatch(/(^|; )sandbox($|;)/)
+    expect(RemoteAccess.lockPolicy("script-src 'self' 'nonce-abc' 'strict-dynamic'")).toContain("script-src 'self'")
+    expect(RemoteAccess.lockPolicy("script-src 'self' 'nonce-abc' 'strict-dynamic'")).not.toContain("nonce")
+  })
+
+  test("lockPolicy keeps only same-origin sources and the inline-script hash", () => {
     const policy = RemoteAccess.lockPolicy(
-      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-abc=' https://cdn.example; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: blob:; connect-src * data: blob:",
+      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval' 'sha256-abc=' https://cdn.example; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: blob:; connect-src * data: blob:",
     )
     expect(policy).toContain("connect-src 'self'")
     expect(policy).toContain("img-src 'self' data: blob:")
     expect(policy).toContain("script-src 'self' 'wasm-unsafe-eval' 'sha256-abc='")
     expect(policy).toContain("frame-ancestors 'none'")
+    expect(policy).not.toContain("'unsafe-eval'")
     expect(policy).not.toContain("https:")
     expect(policy).not.toContain("cdn.example")
-    expect(policy).not.toContain(" * ")
   })
-})
 
-describe("addresses", () => {
-  test("classifies Tailscale and private ranges", () => {
-    expect(RemoteAccess.isTailscale("100.101.102.103")).toBe(true)
-    expect(RemoteAccess.isTailscale("100.63.0.1")).toBe(false)
-    expect(RemoteAccess.isPrivate("10.1.2.3")).toBe(true)
-    expect(RemoteAccess.isPrivate("172.20.0.1")).toBe(true)
-    expect(RemoteAccess.isPrivate("172.32.0.1")).toBe(false)
-    expect(RemoteAccess.isPrivate("8.8.8.8")).toBe(false)
+  test("canonicalPath decodes, folds and resolves", () => {
+    expect(RemoteAccess.canonicalPath("/API//Server/./x/../Pair/")).toBe("/api/server/pair")
+    expect(RemoteAccess.canonicalPath("/api/server/%2570air")).toBe("/api/server/pair")
+    expect(RemoteAccess.canonicalPath("/%E0%A4%A")).toBeUndefined()
+    expect(RemoteAccess.canonicalPath("/a%00b")).toBeUndefined()
+  })
+
+  test("device names are fixed labels, whatever the User-Agent says", () => {
+    expect(RemoteAccess.deviceName(IPHONE)).toBe("iPhone (Safari)")
+    expect(RemoteAccess.deviceName('"; do shell script "rm -rf ~" --')).toBe("browser")
   })
 })

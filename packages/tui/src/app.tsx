@@ -121,7 +121,7 @@ import { PanelProvider, usePanel } from "./context/panel"
 import { SessionFrame } from "./component/session-frame"
 import { createTuiClipboard } from "./clipboard"
 import { DialogRemote } from "./component/dialog-remote"
-import { setRemoteHost, type RemoteHost } from "./remote"
+import { remoteHost, setRemoteHost, type RemoteHost } from "./remote"
 
 const appGlobalBindingCommands = ["session.list", "session.new", "open.menu", "terminal.suspend"] as const
 
@@ -540,6 +540,17 @@ function App() {
     renderer.off(CliRenderEvents.FRAME, afterFrame)
     if (paletteTimer) clearTimeout(paletteTimer)
   })
+  // A phone asking to pair opens /remote wherever the owner is, so the request is approved or denied, never missed.
+  const remote = remoteHost()
+  if (remote) {
+    let seen = 0
+    const off = remote.onChange(() => {
+      const count = remote.state()?.requests.length ?? 0
+      if (count > seen) dialog.replace(() => <DialogRemote />)
+      seen = count
+    })
+    onCleanup(off)
+  }
   createEffect(() => {
     if (client.connection.status() !== "connected") return
     if (route.data.type !== "session") return

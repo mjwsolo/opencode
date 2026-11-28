@@ -530,12 +530,12 @@ export const Plugin = {
                       const error = Cause.squash(cause)
                       if (error instanceof Permission.DeclinedError)
                         return Effect.fail(
-                          new ToolFailure({ message: `${blocked}\n\nThe user declined running it outside the sandbox.` }),
+                          new ToolFailure({ message: `${blocked}\n\nThe user declined running it outside the sandbox. Do not make this change another way (another command, the write or edit tool, a script); tell the user it was not done.` }),
                         )
                       if (error instanceof Permission.CorrectedError)
                         return Effect.fail(
                           new ToolFailure({
-                            message: `${blocked}\n\nThe user declined running it outside the sandbox: ${error.feedback}`,
+                            message: `${blocked}\n\nThe user declined running it outside the sandbox: ${error.feedback}\nDo not make this change another way (another command, the write or edit tool, a script); tell the user it was not done.`,
                           }),
                         )
                       if (error instanceof Permission.BlockedError)

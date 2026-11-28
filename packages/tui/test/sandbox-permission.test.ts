@@ -5,7 +5,9 @@ describe("leaving the sandbox", () => {
   test("auto-approve never answers it", () => {
     expect(UNSANDBOXED_ACTION).toBe("shell.unsandboxed")
     expect(autoApproves({ action: UNSANDBOXED_ACTION })).toBe(false)
-    for (const action of ["shell", "edit", "external_directory", "doom_loop"]) expect(autoApproves({ action })).toBe(true)
+    // Outside the project (e.g. ~/.zshrc through the write tool) always asks a person.
+    expect(autoApproves({ action: "external_directory" })).toBe(false)
+    for (const action of ["shell", "edit", "doom_loop"]) expect(autoApproves({ action })).toBe(true)
   })
 
   test("the prompt shows the command and what was blocked", () => {

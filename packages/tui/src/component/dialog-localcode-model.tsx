@@ -47,6 +47,15 @@ type Group = {
   installed_count?: number
   downloading?: boolean
   pct?: number | null
+  vision?: "none" | "ready" | "download"
+  vision_size_gb?: number
+}
+
+/** Picker column: whether the model reads images, and whether its vision file still needs downloading. */
+export function visionLabel(g: { vision?: string; vision_size_gb?: number }) {
+  if (g.vision === "ready") return "Images"
+  if (g.vision === "download") return `Images +${(g.vision_size_gb ?? 0).toFixed(1)} GB`
+  return "Text only"
 }
 type Quant = {
   filename: string
@@ -153,7 +162,7 @@ export function DialogLocalcodeModel() {
           <span>
             {`${g.display_name}${g.recommended ? " ★" : ""}`.padEnd(dimensions().width >= 80 ? 38 : 32)}
             {dimensions().width >= 80 ? g.maker.padEnd(makerWidth()) : ""}
-            {g.downloading
+            {(g.downloading
               ? `⇣ ${pctLabel(g.pct)}`
               : (g.loaded ?? g.current)
                 ? "Loaded"
@@ -161,7 +170,9 @@ export function DialogLocalcodeModel() {
                   ? "Selected"
                   : g.installed_count
                   ? `${g.installed_count} on disk`
-                  : "Download"}
+                  : "Download"
+            ).padEnd(dimensions().width >= 96 ? 12 : 0)}
+            {dimensions().width >= 96 && g.vision ? visionLabel(g) : ""}
           </span>
         ),
         category: "Models",

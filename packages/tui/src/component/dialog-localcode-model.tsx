@@ -151,6 +151,8 @@ export function DialogLocalcodeModel() {
 
   // The maker column fits the longest maker name ("Thinking Machines" overran a fixed 12).
   const makerWidth = () => Math.max(12, ...(catalog()?.groups ?? []).map((g) => g.maker.length)) + 2
+  // The name column fits the longest name (+ " ★") so the vision column is not cut off.
+  const nameWidth = () => Math.max(24, ...(catalog()?.groups ?? []).map((g) => g.display_name.length + 2)) + 2
 
   const options = () => [
     ...[...(catalog()?.groups ?? [])]
@@ -160,7 +162,7 @@ export function DialogLocalcodeModel() {
         title: `${g.display_name}${g.recommended ? " ★" : ""}`,
         titleView: (
           <span>
-            {`${g.display_name}${g.recommended ? " ★" : ""}`.padEnd(dimensions().width >= 80 ? 38 : 32)}
+            {`${g.display_name}${g.recommended ? " ★" : ""}`.padEnd(dimensions().width >= 80 ? nameWidth() : 32)}
             {dimensions().width >= 80 ? g.maker.padEnd(makerWidth()) : ""}
             {(g.downloading
               ? `⇣ ${pctLabel(g.pct)}`

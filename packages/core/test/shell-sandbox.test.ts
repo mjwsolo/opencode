@@ -201,3 +201,24 @@ describe("ShellSandbox.scrubEnv", () => {
     expect(ShellSandbox.scrubEnv(env)).toEqual(env)
   })
 })
+
+
+test("file tools see the same protected and secret paths as the shell profile", () => {
+  const home = "/Users/u", project = "/Users/u/code/app"
+  const kind = (p: string) => ShellSandbox.fileProtection(p, project, home)
+  expect(kind("/Users/u/.zshrc")).toBe("protected")
+  expect(kind("/Users/u/.ZSHRC")).toBe("protected")
+  expect(kind("/Users/u/.config/localcode-agent/cli.json")).toBe("protected")
+  expect(kind("/Users/u/.ssh/id_rsa")).toBe("secret")
+  expect(kind("/Users/u/Library/Messages/chat.db")).toBe("secret")
+  expect(kind("/Users/u/code/app/.git/hooks/pre-commit")).toBe("protected")
+  expect(kind("/Users/u/code/app/.GIT/config")).toBe("protected")
+  expect(kind("/Users/u/code/app/.mcp.json")).toBe("protected")
+  expect(kind("/Users/u/code/app/src/main.ts")).toBeUndefined()
+  expect(kind("/Users/u/code/app/.gitignore")).toBeUndefined()
+  expect(kind("/Users/u/notes.txt")).toBeUndefined()
+})
+
+test("the profile blocks container daemons", () => {
+  expect(ShellSandbox.profile(true)).toContain("docker.sock")
+})

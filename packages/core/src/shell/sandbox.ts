@@ -94,6 +94,39 @@ const HOME_PROTECTED = [
   ".profile",
 ] as const
 
+// Inside the project: files that run code or change the agent's own rules when written.
+const PROJECT_PROTECTED = [
+  ".git",
+  ".localcode-agent",
+  "localcode.json",
+  "localcode.jsonc",
+  ".mcp.json",
+  ".envrc",
+  ".npmrc",
+  ".vscode",
+  ".husky",
+  ".gitmodules",
+  ".pre-commit-config.yaml",
+] as const
+
+const within = (root: string, relative: string, target: string) => {
+  const base = (root.endsWith("/") ? root + relative : `${root}/${relative}`).toLowerCase()
+  const t = target.toLowerCase()
+  return t === base || t.startsWith(base + "/")
+}
+
+/**
+ * What the file tools (write, edit, patch) must treat specially, matching the shell profile
+ * (macOS paths compare case-insensitively): "secret" for credentials and personal data,
+ * "protected" for startup files, LocalCode's settings and project files that run code.
+ */
+export function fileProtection(target: string, project: string, home: string): "secret" | "protected" | undefined {
+  if (HOME_SECRET.some((item) => within(home, item, target))) return "secret"
+  if (HOME_PROTECTED.some((item) => within(home, item, target))) return "protected"
+  if (PROJECT_PROTECTED.some((item) => within(project, item, target))) return "protected"
+  return undefined
+}
+
 const under = (paths: readonly string[]) =>
   paths.map((item) => `(subpath (string-append (param "HOME") ${JSON.stringify(`/${item}`)}))`).join("\n  ")
 
@@ -122,6 +155,11 @@ export function profile(network: boolean): string {
     // Secrets last: a later rule wins over the allows above.
     "(deny file-read* file-write*",
     `  ${under(HOME_SECRET)})`,
+    // Container daemons would sidestep every rule here (`docker run -v /:/host`); Gemini CLI
+    // blocks them the same way.
+    "(deny file-read* file-write* network-outbound",
+    '  (literal "/private/var/run/docker.sock") (literal "/var/run/docker.sock")',
+    `  ${under([".orbstack", ".colima", ".lima", "Library/Containers/com.docker.docker", ".local/share/containers"])})`,
     // Repository metadata inside the project: hooks run later outside the sandbox, so a hook written here would escape it.
     // `.git/config` stays writable: git init, branch, remote and fetch all write it.
     "(deny file-write*",
@@ -131,6 +169,12 @@ export function profile(network: boolean): string {
     '  (literal (string-append (param "PROJECT") "/localcode.jsonc"))',
     '  (literal (string-append (param "PROJECT") "/.mcp.json"))',
     `  ${under(HOME_PROTECTED)})`,
+    // A protected folder may not be renamed or removed: `mv .git .g`, write .g/hooks/x, `mv .g .git`
+    // would otherwise plant a hook (Codex denies renaming these folders the same way).
+    "(deny file-write-unlink",
+    '  (literal (string-append (param "PROJECT") "/.git"))',
+    '  (literal (string-append (param "PROJECT") "/.git/hooks"))',
+    '  (literal (string-append (param "PROJECT") "/.localcode-agent")))',
     // The hooks directory and inert `*.sample` files may still be created, so `git init` works. A real hook may not.
     '(allow file-write* (literal (string-append (param "PROJECT") "/.git/hooks")))',
     '(allow file-write* (require-all (subpath (string-append (param "PROJECT") "/.git/hooks")) (regex #"[.]sample$")))',

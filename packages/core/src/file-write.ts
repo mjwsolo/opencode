@@ -63,6 +63,7 @@ const layer = Layer.effect(
     const target = Effect.fn("FileWrite.target")(function* (file: string, context: FileAccess.Invocation) {
       const target = yield* access.resolve({ path: file, kind: "file" })
       yield* access.authorizeExternal([target], context)
+      yield* access.authorizeWrite([target], context)
       return target
     })
 

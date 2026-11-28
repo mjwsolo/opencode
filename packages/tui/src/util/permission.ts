@@ -3,7 +3,7 @@ export const UNSANDBOXED_ACTION = "shell.unsandboxed"
 /** Requests auto-approve never answers: leaving the shell sandbox, and any tool reaching
  * outside the project. Auto-approve once let the write tool replace ~/.zshrc right after
  * the sandbox had blocked the same write in the shell and the person had said no. */
-const NEEDS_A_PERSON = new Set([UNSANDBOXED_ACTION, "external_directory"])
+const NEEDS_A_PERSON = new Set([UNSANDBOXED_ACTION, "external_directory", "edit.protected"])
 
 /** Whether auto-approve may answer a request. */
 export const autoApproves = (request: { readonly action: string }) => !NEEDS_A_PERSON.has(request.action)

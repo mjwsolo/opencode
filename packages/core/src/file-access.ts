@@ -1,5 +1,6 @@
 export * as FileAccess from "./file-access.js"
 
+import { ShellSandbox } from "./shell/sandbox.js"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
@@ -29,7 +30,7 @@ export interface ExternalDirectoryAuthorization {
   /** Lexical directory used as the external approval boundary. */
   readonly directory: AbsolutePath
   readonly resource: string
-  readonly save: string
+  readonly save: string | undefined
 }
 
 export interface Target {
@@ -50,6 +51,10 @@ export interface Interface {
   /** Resolve a lexical path and its permission resources, without requesting approval. */
   readonly resolve: (input: ResolveInput) => Effect.Effect<Target, Environment.Failed>
   /** Approve external directories in one batch, preserving first-seen resource order. */
+  readonly authorizeWrite: (
+    targets: readonly Target[],
+    context: Invocation,
+  ) => Effect.Effect<void, Permission.Error | SessionErrors.NotFoundError>
   readonly authorizeExternal: (
     targets: readonly Target[],
     context: Invocation,
@@ -62,6 +67,9 @@ export interface Interface {
     options?: ReadOptions,
   ) => Effect.Effect<Target, Environment.Failed | Permission.Error | SessionErrors.NotFoundError>
 }
+
+/** The request a write to a protected or secret path makes. Auto-approve never answers it. */
+export const PROTECTED_WRITE_ACTION = "edit.protected"
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/FileAccess") {}
 
@@ -79,6 +87,16 @@ export const resolvePath = (directory: string, input: string, home = Global.Path
 }
 
 /** Resolve symlinks on the deepest existing ancestor; keep the rest of the path as written. */
+/** The folder an "always" answer may save. Never the home folder or the disk root (a single
+ * ~/.zshrc approval saved "$HOME/*" for good), and never a protected or secret folder: those
+ * save nothing, so "always" works like "once". */
+const externalSave = (folder: string, home = Global.Path.home) => {
+  const resolved = path.resolve(folder)
+  if (resolved === path.parse(resolved).root || resolved === path.resolve(home)) return undefined
+  if (ShellSandbox.fileProtection(path.join(resolved, "x"), "/nonexistent-project", home)) return undefined
+  return slash(path.join(resolved, "*"))
+}
+
 export const canonicalPath = (input: string) => {
   const rest: string[] = []
   let current = path.resolve(input)
@@ -141,7 +159,7 @@ const layer = Layer.effect(
           action: "external_directory",
           directory,
           resource: slash(path.join(directory, "*")),
-          save: slash(path.join((yield* Project.root({ exists }, directory)) ?? directory, "*")),
+          save: externalSave((yield* Project.root({ exists }, directory)) ?? directory),
         },
       } satisfies Target
     })
@@ -159,7 +177,7 @@ const layer = Layer.effect(
       yield* permission.assert({
         action: "external_directory",
         resources: external.map((item) => item.resource),
-        save: external.map((item) => item.save),
+        save: external.every((item) => item.save) ? external.map((item) => item.save!) : [],
         ...(metadata === undefined ? {} : { metadata }),
         ...Permission.invocation(context),
       })
@@ -184,7 +202,31 @@ const layer = Layer.effect(
       return target
     })
 
-    return Service.of({ resolve, authorizeExternal, authorizeRead })
+    /** Writes to protected or secret paths always ask a person, and "always" is never saved
+     * (Claude Code's protected paths; Codex checks file edits against the shell's write roots). */
+    const authorizeWrite = Effect.fn("FileAccess.authorizeWrite")(function* (
+      targets: readonly Target[],
+      context: Invocation,
+    ) {
+      const flagged = targets.flatMap((target) => {
+        const kind = ShellSandbox.fileProtection(
+          canonicalPath(target.absolute),
+          canonicalPath(location.directory),
+          canonicalPath(Global.Path.home),
+        )
+        return kind ? [{ target, kind }] : []
+      })
+      if (flagged.length === 0) return
+      yield* permission.assert({
+        action: PROTECTED_WRITE_ACTION,
+        resources: flagged.map((item) => slash(item.target.absolute)),
+        save: [],
+        metadata: { protected: flagged.map((item) => ({ path: slash(item.target.absolute), kind: item.kind })) },
+        ...Permission.invocation(context),
+      })
+    })
+
+    return Service.of({ resolve, authorizeExternal, authorizeRead, authorizeWrite })
   }),
 )
 

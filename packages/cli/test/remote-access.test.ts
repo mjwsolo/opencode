@@ -118,6 +118,7 @@ describe("remote access", () => {
     expect(seen[0]!.cookie).toBeUndefined()
     expect(response.headers.get("access-control-allow-origin")).toBeNull()
     expect(response.headers.get("x-frame-options")).toBe("DENY")
+    expect(response.headers.get("content-security-policy")).toContain("connect-src 'self'")
   })
 
   test("the event stream passes through as it is written", async () => {
@@ -211,6 +212,21 @@ describe("remote access", () => {
       req.end()
     })
     expect(result).toBe("refused")
+  })
+})
+
+describe("content security policy", () => {
+  test("only same-origin fetches, keeps the inline-script hash, drops remote origins", () => {
+    const policy = RemoteAccess.lockPolicy(
+      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-abc=' https://cdn.example; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: blob:; connect-src * data: blob:",
+    )
+    expect(policy).toContain("connect-src 'self'")
+    expect(policy).toContain("img-src 'self' data: blob:")
+    expect(policy).toContain("script-src 'self' 'wasm-unsafe-eval' 'sha256-abc='")
+    expect(policy).toContain("frame-ancestors 'none'")
+    expect(policy).not.toContain("https:")
+    expect(policy).not.toContain("cdn.example")
+    expect(policy).not.toContain(" * ")
   })
 })
 

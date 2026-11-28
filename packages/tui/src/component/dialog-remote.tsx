@@ -102,7 +102,7 @@ export function DialogRemote() {
               <text fg={theme.text.base} wrapMode="word">
                 {value.state.lan
                   ? "No network found. Join Wi-Fi, then press n."
-                  : "Tailscale is not running on this Mac. Install it on this Mac and your iPhone (tailscale.com, free) and sign both in, then press n. Or press w to share on this Wi-Fi instead."}
+                  : "Tailscale is not running on this Mac. For encrypted access from anywhere, install the free Tailscale app on this Mac and your iPhone, sign both in, then press n. Or press w to share on this Wi-Fi."}
               </text>
             }
           >

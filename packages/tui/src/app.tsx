@@ -1102,7 +1102,7 @@ function App() {
       {
         name: "server.pair",
         title: "Remote control from your phone",
-        slash: { name: "remote", aliases: ["phone", "mobile", "pair"] },
+        slash: { name: "remote", aliases: ["phone"] },
         run: () => {
           dialog.replace(() => <DialogRemote />)
         },

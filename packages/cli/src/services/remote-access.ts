@@ -21,6 +21,9 @@ import path from "node:path"
 //   sniffed on Wi-Fi is worth at most the rest of that sharing session. Revoking drops a device's open connections.
 // - Every request must name a host this proxy serves (DNS rebinding), state-changing requests must come from that
 //   same origin (CSRF), responses carry no-referrer / no-framing headers, and websocket upgrades are refused.
+// - The phone may only fetch from this Mac: every response's Content-Security-Policy is tightened so scripts, images,
+//   fonts and requests are same-origin only. The upstream web app has a few background fetches (changelog, theme
+//   catalogue, contributor list, remote favicons); the browser blocks them all. Links the user taps still open.
 
 export type Address = {
   readonly kind: "tailscale" | "lan" | "bonjour"
@@ -59,6 +62,43 @@ const SECURITY_HEADERS = {
   "cross-origin-opener-policy": "same-origin",
   "cross-origin-resource-policy": "same-origin",
   "permissions-policy": "camera=(), microphone=(), geolocation=()",
+}
+
+// Directives replaced on every forwarded response; script-src is kept, because it carries the hash of the app's
+// inline theme script.
+const LOCKED_DIRECTIVES: Record<string, string> = {
+  "default-src": "'self'",
+  "connect-src": "'self'",
+  "img-src": "'self' data: blob:",
+  "media-src": "'self' data: blob:",
+  "font-src": "'self' data:",
+  "worker-src": "'self'",
+  "manifest-src": "'self'",
+  "frame-src": "'none'",
+  "object-src": "'none'",
+  "frame-ancestors": "'none'",
+  "base-uri": "'self'",
+  "form-action": "'self'",
+}
+
+export function lockPolicy(policy: string | undefined) {
+  const directives = new Map<string, string>()
+  for (const part of (policy ?? "").split(";")) {
+    const [name, ...values] = part.trim().split(/\s+/)
+    if (name) directives.set(name.toLowerCase(), values.join(" "))
+  }
+  const script = directives.get("script-src") ?? "'self'"
+  const style = directives.get("style-src") ?? "'self' 'unsafe-inline'"
+  // Only same-origin scripts, plus whatever hashes the server pinned; no remote origins or wildcards survive.
+  const sameOrigin = (value: string) =>
+    value
+      .split(" ")
+      .filter((token) => token.startsWith("'") && token !== "'unsafe-eval'")
+      .join(" ") || "'self'"
+  const out = { ...LOCKED_DIRECTIVES, "script-src": sameOrigin(script), "style-src": sameOrigin(style) }
+  return Object.entries(out)
+    .map(([name, value]) => `${name} ${value}`)
+    .join("; ")
 }
 
 export function make(input: {
@@ -167,6 +207,8 @@ export function make(input: {
       { host: upstream.hostname, port: upstream.port, method, path: url.pathname + url.search, headers },
       (reply) => {
         const out: http.OutgoingHttpHeaders = { ...reply.headers, ...SECURITY_HEADERS }
+        out["content-security-policy"] = lockPolicy(reply.headers["content-security-policy"] as string | undefined)
+        delete out["content-security-policy-report-only"]
         delete out["www-authenticate"]
         delete out["access-control-allow-origin"]
         delete out["access-control-allow-credentials"]

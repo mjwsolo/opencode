@@ -167,8 +167,11 @@ const layer = Layer.effect(
           CodeModeInstructions.make(loaded.tools.codeModeCatalog),
           loaded.mcp,
           loaded.references,
-          // A local model's skills and project instructions are opt-in (LOCALCODE_CONTEXT=full).
-          ...(LocalContext.fullContext(session.model?.providerID) ? [loaded.skills, loaded.discovery] : []),
+          // Skills are always listed: their one-line descriptions are how the model finds them, and
+          // hiding them left bundled and imported skills unused. Project instructions stay opt-in
+          // for a local model (LOCALCODE_CONTEXT=full).
+          loaded.skills,
+          ...(LocalContext.fullContext(session.model?.providerID) ? [loaded.discovery] : []),
           loaded.builtins,
           loaded.entries,
         ]),

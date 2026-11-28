@@ -12,9 +12,13 @@ import { DialogErrorDetails } from "./dialog-error-details"
 import { DialogIntegration } from "./dialog-integration"
 import { useLocation } from "../context/location"
 import { setEnabled, userConfigFile } from "../util/mcp-config"
+import { DialogImport } from "./localcode-import"
 
-export const MCP_HINT =
-  "Add from other agents: /import · Add your own: localcode mcp add <name> -- <command>"
+export const MCP_HINT = "Add your own: localcode mcp add <name> -- <command>"
+
+/** The last row of /mcps: bring servers over from other agents (opens the /import dialog). */
+export const IMPORT_ROW = "__import__"
+export const IMPORT_TITLE = "+ Import from Claude Code, Codex or Cursor"
 
 function statusError(status: McpServer["status"]) {
   if (status.status === "failed" || status.status === "needs_auth") return status.error
@@ -73,7 +77,8 @@ export function DialogMcp(props: { initialServer?: string; details?: boolean } =
 
   const options = createMemo(() => {
     const loadingMcp = loading()
-    return servers().map((server) => {
+    const importRow = { value: IMPORT_ROW, title: IMPORT_TITLE, description: "", footer: <></>, footerColor: theme.text.muted }
+    return [...servers().map((server) => {
       const pending = loadingMcp.has(server.name) || server.status.status === "pending"
       return {
         value: server.name,
@@ -82,7 +87,7 @@ export function DialogMcp(props: { initialServer?: string; details?: boolean } =
         footer: <Status status={server.status} loading={pending} />,
         footerColor: pending ? theme.text.muted : statusColor(server.status),
       }
-    })
+    }), importRow]
   })
 
   const focusedServer = createMemo(() => servers().find((server) => server.name === focused()))
@@ -103,6 +108,10 @@ export function DialogMcp(props: { initialServer?: string; details?: boolean } =
   })
 
   const select = (name: string | undefined) => {
+    if (name === IMPORT_ROW) {
+      dialog.replace(() => <DialogImport />)
+      return
+    }
     const server = servers().find((entry) => entry.name === name)
     if (!server) return
     if (server.status.status === "needs_auth" && server.integrationID) {

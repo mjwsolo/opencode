@@ -51,6 +51,13 @@ type BenchStatus = {
   elapsed_s?: number
 }
 
+export const BENCH_INTRO = [
+  "Measures   first token, prompt speed, generation speed",
+  "Prompts    1K and 8K tokens, on the loaded model",
+  "Takes      1-2 minutes",
+  "Meanwhile  chat is paused",
+].join("\n")
+
 const num = (v: number | null | undefined, digits: number) => (v == null ? "-" : v.toFixed(digits))
 
 /** Table rows for the dialog: one per prompt size. */
@@ -123,7 +130,7 @@ function BenchRunning(props: { model: string; onEnd: (s: Running) => void; ended
         {st().progress ?? "starting"}
       </text>
       <text fg={theme.text.muted} wrapMode="word">
-        This runs on the loaded model and keeps it busy. Chat is paused until it ends. Nothing is closed or reloaded.
+        Chat paused until done · esc cancels
       </text>
     </DialogLayout>
   )
@@ -266,7 +273,7 @@ async function startBench(dialog: DialogContext, toast: Toast, model: string) {
       () => (
         <DialogConfirm
           title="Benchmark this model?"
-          message="Measures speed on the model that is loaded now: first token, prompt reading and generation at 1K and 8K tokens. It takes a minute or two, the model is busy meanwhile and chat is paused."
+          message={BENCH_INTRO}
           label={{ confirm: "Start" }}
           onConfirm={() => resolve(true)}
           onCancel={() => resolve(false)}

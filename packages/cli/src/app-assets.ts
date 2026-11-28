@@ -14,6 +14,12 @@ export const load = Effect.fn("cli.app-assets.load")(function* () {
     Effect.map((module) => AppArchive.decode(module.default())),
     Effect.option,
   )
+  // LocalCode ships the web UI beside the binary (localcode-web.bin, the same archive format) to keep the binary
+  // under its size cap. It is only read when the embedded archive is empty.
+  if (Option.isSome(embedded) && Object.keys(embedded.value).length === 0) {
+    const external = besideBinary()
+    if (external) return { files: lazy(external, (key) => brotliDecompressSync(external[key]!)), brotli: external }
+  }
   if (Option.isSome(embedded) && (Object.keys(embedded.value).length > 0 || !OPENCODE_LOCAL))
     return {
       files: lazy(embedded.value, (key) => brotliDecompressSync(embedded.value[key]!)),
@@ -22,6 +28,14 @@ export const load = Effect.fn("cli.app-assets.load")(function* () {
   if (!OPENCODE_LOCAL) return yield* Effect.fail(new Error("Web UI assets are missing from the CLI build"))
   return { files: yield* sourceAssets(), brotli: undefined }
 })
+
+function besideBinary() {
+  try {
+    return AppArchive.decode(readFileSync(path.join(path.dirname(process.execPath), "localcode-web.bin")))
+  } catch {
+    return undefined
+  }
+}
 
 const sourceAssets = Effect.fnUntraced(function* () {
   const fs = yield* FileSystem.FileSystem

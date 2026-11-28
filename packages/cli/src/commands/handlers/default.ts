@@ -15,6 +15,7 @@ import { Service } from "@opencode/client/effect/service"
 import { OpenCode } from "@opencode/client/promise"
 import { findSession } from "../../session-target"
 import { errorMessage } from "../../util/error"
+import { RemoteAccess } from "../../services/remote-access"
 
 export default Runtime.handler(Commands, (input) =>
   Effect.gen(function* () {
@@ -76,7 +77,14 @@ export default Runtime.handler(Commands, (input) =>
     const runFork = Effect.runForkWith(context)
     const runPromise = Effect.runPromiseWith(context)
     const service = server.service
+    // Phone access forwards to the TUI's own private server; a --server client does not own one.
+    const remote = requestedServer === undefined ? RemoteAccess.make({
+            target: server.endpoint.url,
+            authorization: RemoteAccess.basicAuthorization(server.endpoint.auth),
+          }) : undefined
+    if (remote) yield* Effect.addFinalizer(() => Effect.promise(() => remote.stop()))
     yield* run({
+      remote,
       app: {
         name: process.env.OPENCODE_CLIENT ?? OPENCODE_ARTIFACT,
         version: OPENCODE_VERSION,

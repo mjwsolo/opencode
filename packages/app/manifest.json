@@ -1,6 +1,6 @@
 {
-  "name": "OpenCode",
-  "short_name": "OpenCode",
+  "name": "LocalCode",
+  "short_name": "LocalCode",
   "id": "/",
   "start_url": "/",
   "scope": "/",
@@ -30,7 +30,7 @@
       "purpose": "maskable"
     }
   ],
-  "theme_color": "#080808",
-  "background_color": "#080808",
+  "theme_color": "#0F1113",
+  "background_color": "#0F1113",
   "display": "standalone"
 }

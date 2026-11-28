@@ -120,6 +120,8 @@ import { ClientMcp } from "./context/client-mcp"
 import { PanelProvider, usePanel } from "./context/panel"
 import { SessionFrame } from "./component/session-frame"
 import { createTuiClipboard } from "./clipboard"
+import { DialogRemote } from "./component/dialog-remote"
+import { setRemoteHost, type RemoteHost } from "./remote"
 
 const appGlobalBindingCommands = ["session.list", "session.new", "open.menu", "terminal.suspend"] as const
 
@@ -213,10 +215,13 @@ export type TuiInput = {
     | undefined
   >
   log?: LogSink
+  /** Phone access through the host process; absent where the TUI does not own its server. */
+  remote?: RemoteHost
 }
 
 export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
   const log = input.log ?? (() => {})
+  setRemoteHost(input.remote)
   const global = yield* Global.Service
   const config = Config.resolve(yield* Effect.tryPromise(() => input.config.get()), {
     terminalSuspend: process.platform !== "win32",
@@ -1091,6 +1096,15 @@ function App() {
         slash: { name: "status" },
         run: () => {
           dialog.replace(() => <DialogStatus />)
+        },
+        category: "System",
+      },
+      {
+        name: "server.pair",
+        title: "Remote control from your phone",
+        slash: { name: "remote", aliases: ["phone", "mobile", "pair"] },
+        run: () => {
+          dialog.replace(() => <DialogRemote />)
         },
         category: "System",
       },

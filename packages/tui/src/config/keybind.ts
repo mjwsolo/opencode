@@ -58,7 +58,7 @@ export const Definitions = {
   "help.show": keybind("none", "Open help dialog"),
   "docs.open": keybind("none", "Open documentation"),
   "opencode.settings": keybind("none", "Open settings"),
-  "server.pair": keybind("none", "Pair device"),
+  "server.pair": keybind("none", "Remote control from your phone"),
   "service.restart": keybind("none", "Restart service"),
   "location.reload": keybind("none", "Reload configuration"),
   "diff.open": keybind("none", "Open diff viewer"),

@@ -30,6 +30,9 @@ const baselineFlag = process.argv.includes("--baseline")
 const requestedTarget = process.env.OPENCODE_TARGET
 const skipInstall = process.argv.includes("--skip-install")
 const skipWebUi = process.argv.includes("--skip-web-ui")
+// LocalCode: build the web UI but write it beside the binary (bin/localcode-web.bin) instead of inside it, because the
+// Python package's repository caps a file at 100 MiB and the binary alone is close to that.
+const externalWebUi = process.argv.includes("--external-web-ui")
 const solidPlugin = createSolidTransformPlugin()
 const highlights = Script.preview ? undefined : embed(process.env.OPENCODE_RELEASE_NOTES)
 const releaseAssets = new Map<string, Promise<Map<string, string>>>()
@@ -70,7 +73,12 @@ if (!targets.length) throw new Error(`Unknown build target: ${requestedTarget}`)
 if (!skipInstall)
   await $`bun install --os="*" --cpu="*" --libc="*" @opentui/core@${pkg.dependencies["@opentui/core"]} @opencode/pty@${pkg.dependencies["@opencode/pty"]}`
 const appArchive = path.join(dir, ".cache", "bun-app-archive.bin")
-await Bun.write(appArchive, await buildAppArchive(Script.channel, Script.version, { skipBuild: skipWebUi }))
+const builtArchive = await buildAppArchive(Script.channel, Script.version, { skipBuild: skipWebUi })
+const externalArchive = externalWebUi && !skipWebUi ? builtArchive : undefined
+await Bun.write(
+  appArchive,
+  externalArchive ? await buildAppArchive(Script.channel, Script.version, { skipBuild: true }) : builtArchive,
+)
 const appAssetsPlugin: BunPlugin = {
   name: "opencode-app-assets",
   setup(build) {
@@ -227,6 +235,7 @@ for (const item of targets) {
     process.exit(1)
   }
   verifySimulationGraph(simulationInputs)
+  if (externalArchive) await Bun.write(path.join(outdir, name, "bin", "localcode-web.bin"), externalArchive)
   await NativeArch.verify(path.join(outdir, name, "bin", item.os === "win32" ? `${binary}.exe` : binary), item.arch)
 
   await Bun.write(

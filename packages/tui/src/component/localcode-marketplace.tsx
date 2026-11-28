@@ -61,7 +61,15 @@ export function DialogMarketplace() {
   }
 
   function choose(e: MarketEntry) {
-    if (e.installed || !e.runtime_ok) return
+    if (e.installed) {
+      toast.show({ variant: "info", title: e.name, message: "Already added. Manage it in /mcps.", duration: 4000 })
+      return
+    }
+    if (!e.runtime_ok) {
+      const how = e.runtime === "node" ? "Install Node from nodejs.org, then restart LocalCode." : "Install uv (docs.astral.sh/uv), then restart LocalCode."
+      dialog.replace(() => <DialogAlert title={`${e.name} needs ${RUNTIME_NAME[e.runtime] ?? e.runtime}`} message={how} />)
+      return
+    }
     if (e.needs.includes("folder")) {
       dialog.replace(() => (
         <DialogPrompt title={`${e.name}: which folder?`} placeholder="/path/to/folder" onConfirm={(v) => v.trim() && confirm(e, { folder: v.trim() })} />
@@ -82,7 +90,6 @@ export function DialogMarketplace() {
           title: e.name,
           description: e.description,
           footer: <>{marketState(e)}</>,
-          disabled: e.installed || !e.runtime_ok,
           onSelect: () => choose(e),
         }))}
         onSelect={(o) => {

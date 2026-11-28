@@ -8,6 +8,7 @@ import { DialogAlert } from "../ui/dialog-alert"
 import { DialogConfirm } from "../ui/dialog-confirm"
 import { DialogSelect } from "../ui/dialog-select"
 import {
+  chartLines,
   compareLine,
   estimateRemaining,
   formatElapsed,
@@ -70,6 +71,27 @@ export function benchRows(report: BenchReport) {
       prefill: num(s.prefill_tps, 0),
       gen: num(s.gen_tps, 1),
     }))
+}
+
+/** Two bar charts at the 1K prompt: generation and prompt speed, this run against the
+ * best saved run of up to three other models (or 1K against 8K when nothing is saved). */
+export function benchCharts(report: BenchReport, compare: CompareRow[]) {
+  const s1k = report.sizes["1024"]
+  const others = compare.filter((r) => r.relation !== "previous run").slice(0, 3)
+  const label = (name: string) => name.replace(/-GGUF$/i, "")
+  if (!others.length) {
+    const rows = benchRows(report)
+    if (rows.length < 2) return []
+    return [
+      { title: "Generation tok/s", lines: chartLines(Object.entries(report.sizes).map(([k, v]) => ({ label: `${Math.round(Number(k) / 1024)}K prompt`, value: v.gen_tps, current: true }))) },
+      { title: "Prompt tok/s", lines: chartLines(Object.entries(report.sizes).map(([k, v]) => ({ label: `${Math.round(Number(k) / 1024)}K prompt`, value: v.prefill_tps, current: true })), 24, 0) },
+    ]
+  }
+  const me = { label: `${label(report.model)} (now)`, current: true }
+  return [
+    { title: "Generation tok/s (1K prompt)", lines: chartLines([{ ...me, value: s1k?.gen_tps }, ...others.map((r) => ({ label: label(r.model), value: r.gen_1k }))]) },
+    { title: "Prompt tok/s (1K prompt)", lines: chartLines([{ ...me, value: s1k?.prefill_tps }, ...others.map((r) => ({ label: label(r.model), value: r.prefill_1k }))], 24, 0) },
+  ]
 }
 
 /** "Loaded in 12.3 s" when the session recorded how long the model took to start. */
@@ -171,6 +193,16 @@ function BenchResult(props: { report: BenchReport; power?: string | null; compar
           <text fg={theme.text.muted} wrapMode="word">
             {w.charAt(0).toUpperCase() + w.slice(1)}
           </text>
+        )}
+      </For>
+      <For each={benchCharts(props.report, props.compare ?? [])}>
+        {(chart) => (
+          <>
+            <text fg={theme.text.base}>{chart.title}</text>
+            <For each={chart.lines}>
+              {(line) => <text fg={line.current ? theme.text.base : theme.text.muted}>{line.text}</text>}
+            </For>
+          </>
         )}
       </For>
       <Show when={props.compare?.length}>

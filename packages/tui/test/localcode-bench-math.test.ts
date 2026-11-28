@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test"
 import {
   benchBlocksChat,
+  bar,
+  chartLines,
   compareLine,
   estimateRemaining,
   formatDelta,
@@ -68,4 +70,14 @@ test("chat is blocked only while the supervisor reports a running benchmark", ()
   expect(benchBlocksChat({ bench_running: true })).toBe(true)
   expect(benchBlocksChat({ bench_running: false })).toBe(false)
   expect(benchBlocksChat(undefined)).toBe(false)
+})
+
+test("bars scale to the largest value in eighths of a cell", () => {
+  expect(bar(10, 10, 4)).toBe("████")
+  expect(bar(5, 10, 4)).toBe("██")
+  expect(bar(1, 8, 1)).toBe("▏")
+  expect(bar(0, 10, 4)).toBe("")
+  const lines = chartLines([{ label: "a", value: 40, current: true }, { label: "bb", value: 20 }, { label: "c", value: null }], 8)
+  expect(lines.map((l) => l.text)).toEqual(["a   ████████  40.0", "bb  ████      20.0"])
+  expect(lines[0].current).toBe(true)
 })

@@ -55,32 +55,6 @@ const HOME_WRITE = [
   "Library/pnpm",
 ] as const
 
-// Under HOME: read only. Tool installs, git identity, and the shell's own startup files.
-const HOME_READ = [
-  ".local/bin",
-  ".gitconfig",
-  ".gitignore_global",
-  ".config/git",
-  ".config/uv",
-  ".config/pip",
-  ".config/pnpm",
-  ".nvm",
-  ".volta",
-  ".pyenv",
-  ".asdf",
-  ".sdkman",
-  ".deno",
-  ".zshenv",
-  ".zprofile",
-  ".zshrc",
-  ".zlogin",
-  ".bash_profile",
-  ".bashrc",
-  ".profile",
-  ".terminfo",
-  "Library/Preferences",
-  "Library/Python",
-] as const
 
 // Under HOME: credentials and keys. Never readable or writable inside the sandbox.
 const HOME_SECRET = [
@@ -95,6 +69,17 @@ const HOME_SECRET = [
   ".netrc",
   ".git-credentials",
   "Library/Keychains",
+  // Personal data a coding command never needs: mail, messages, browser cookies and saved logins.
+  "Library/Mail",
+  "Library/Messages",
+  "Library/Cookies",
+  "Library/Safari",
+  "Library/Application Support/Google/Chrome",
+  "Library/Application Support/Firefox",
+  "Library/Application Support/BraveSoftware",
+  "Library/Application Support/Arc",
+  "Library/Application Support/Microsoft Edge",
+  ".config/localcode-agent/auth.json",
 ] as const
 
 // Under HOME: LocalCode's own settings and the shell's startup files. Nothing a command runs may change them.
@@ -124,14 +109,11 @@ export function profile(network: boolean): string {
     "(allow sysctl-read)",
     "(allow ipc-posix-shm)",
     "(allow pseudo-tty)",
-    // Paths up to a file may be inspected (getcwd, realpath); contents and listings are a separate rule.
-    "(allow file-read-metadata)",
-    "(allow file-read*",
-    '  (literal "/")',
-    '  (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/System") (subpath "/Library")',
-    '  (subpath "/opt") (subpath "/Applications") (subpath "/dev")',
-    '  (subpath "/private/etc") (subpath "/private/var/db") (subpath "/private/var/select")',
-    `  ${under(HOME_READ)})`,
+    // Reads are open, as in Codex's workspace-write mode and Claude Code's sandbox: toolchains
+    // live anywhere (conda, uv-managed Pythons, a virtualenv in another folder, mise, rbenv), and
+    // an allow-list of home folders made them crash ("No module named 'encodings'"). Credentials
+    // stay unreadable (the deny below), and writes stay limited to the project and caches.
+    "(allow file-read*)",
     "(allow file-read* file-write*",
     '  (subpath (param "PROJECT")) (subpath (param "TMPDIR"))',
     '  (subpath "/private/tmp") (subpath "/private/var/folders")',

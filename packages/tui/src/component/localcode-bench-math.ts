@@ -83,3 +83,25 @@ export function sortHistory(runs: HistoryRun[], by: "date" | "gen") {
 /** Chat is held while a benchmark runs: it would skew the numbers and compete for the GPU. */
 export const benchBlocksChat = (st: { bench_running?: boolean } | undefined) => !!st?.bench_running
 export const BENCH_BLOCK_NOTE = "Benchmark running (esc in /bench to cancel)"
+
+const EIGHTHS = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"]
+
+/** A horizontal bar `width` cells long at full scale, drawn in eighths of a cell. */
+export function bar(value: number, max: number, width: number) {
+  if (!(max > 0) || !(value > 0)) return ""
+  const eighths = Math.round((Math.min(value, max) / max) * width * 8)
+  return "█".repeat(Math.floor(eighths / 8)) + EIGHTHS[eighths % 8]
+}
+
+export type ChartRow = { label: string; value: number | null | undefined; current?: boolean }
+
+/** Label, bar and value per row, scaled to the largest value; rows without a value are dropped. */
+export function chartLines(rows: ChartRow[], width = 24, digits = 1) {
+  const shown = rows.filter((r): r is ChartRow & { value: number } => r.value != null && r.value > 0)
+  const max = Math.max(0, ...shown.map((r) => r.value))
+  const labelWidth = Math.min(28, Math.max(0, ...shown.map((r) => r.label.length)))
+  return shown.map((r) => ({
+    current: !!r.current,
+    text: `${r.label.slice(0, labelWidth).padEnd(labelWidth)}  ${bar(r.value, max, width).padEnd(width)}  ${r.value.toFixed(digits)}`,
+  }))
+}

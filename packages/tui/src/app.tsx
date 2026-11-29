@@ -495,14 +495,15 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
     }),
   )
   yield* Effect.sync(() => {
+    const tty = process.stdout.isTTY
+    // Clear the line the UI started on, where the cursor is restored. Terminals that do not understand the
+    // renderer's startup queries (Apple's Terminal) print them there as text, before the alternate screen.
+    if (tty) process.stdout.write("\r\x1b[2K")
     if (result.reason !== undefined)
       process.stderr.write((cliErrorMessage(result.reason) ?? errorFormat(result.reason)) + "\n")
     const text = epilogue({ session: result.session, updatedVersion: result.updatedVersion })
-    if (text) {
-      // Start on a clean line: clear the restored cursor line and anything below it first.
-      const start = process.stdout.isTTY ? "\r\x1b[2K\n\x1b[J" : "\n"
-      process.stdout.write(start + text + "\n")
-    }
+    // Start on a clean line: anything below the cleared line goes too.
+    if (text) process.stdout.write((tty ? "\n\x1b[J" : "\n") + text + "\n")
   })
 })
 

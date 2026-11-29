@@ -112,8 +112,13 @@ export function createHomeController() {
 
   const focusedServerCtx = useServerCtx(focusedServer)
   const focusedSync = () => focusedServerCtx()?.sync
-  // Home lists the server's projects this client has used.
-  const projects = createMemo(() => focusedServerCtx()?.projects.used() ?? [])
+  // Home lists the server's projects this client has used. A client that has used none yet (a phone just paired with
+  // LocalCode's /remote) sees the server's projects instead, so it can start a session in the project open on the Mac.
+  const projects = createMemo(() => {
+    const ctx = focusedServerCtx()
+    const used = ctx?.projects.used() ?? []
+    return used.length > 0 ? used : (ctx?.projects.list() ?? [])
+  })
 
   const selectedProject = createMemo(() => {
     const directory = selection().directory

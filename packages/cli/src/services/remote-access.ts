@@ -2,7 +2,7 @@ export * as RemoteAccess from "./remote-access"
 
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
-import { chmodSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import http from "node:http"
 import type { AddressInfo, Socket } from "node:net"
 import os from "node:os"
@@ -22,8 +22,8 @@ import path from "node:path"
 //    a code seen in a screenshot, a request from someone else's phone, or a stray keypress cannot approve anything.
 // 4. Sign-in: an approved phone gets a per-device 256-bit token in an HttpOnly, SameSite=Strict cookie, bound to that
 //    phone's Tailscale address, so a token leaked to another port on this Mac is useless from anywhere else. Only its
-//    SHA-256 is stored (macOS Keychain; a 0600 file elsewhere), merged on every write and re-read every minute, so a
-//    sign-out in one LocalCode window reaches the others. Unused devices expire after 30 days; signing out drops their
+//    SHA-256 is stored (macOS Keychain; a 0600 file elsewhere), merged under a lock on every write and re-read every 10 s,
+//    so a sign-out in one LocalCode window reaches the others. Unused devices expire after 30 days; signing out drops their
 //    open connections.
 // 5. The private server keeps its own password, which never leaves this process: the proxy adds it upstream.
 // 6. Requests: Host allow-list (DNS rebinding), origin-form paths only, checks on the decoded case-folded path,
@@ -71,7 +71,8 @@ export type StoredDevice = Device & {
 }
 
 export type DeviceStore = {
-  readonly load: () => StoredDevice[]
+  /** undefined when the store could not be read (locked keychain, timeout): never treated as "no devices". */
+  readonly load: () => StoredDevice[] | undefined
   readonly save: (list: ReadonlyArray<StoredDevice>) => void
 }
 
@@ -85,7 +86,7 @@ const LAST_SEEN_WRITE_MS = 60 * 60 * 1000
 const MAX_FAILURES_PER_ADDRESS = 10
 const FAILURE_WINDOW_MS = 10 * 60 * 1000
 const MAX_WRONG_CHECKS = 3
-const STORE_REFRESH_MS = 60 * 1000
+const STORE_REFRESH_MS = 10 * 1000
 const MAX_CONNECTIONS_PER_PEER = 32
 const MAX_CONNECTIONS = 256
 const COOKIE = "localcode_remote"
@@ -145,7 +146,7 @@ const LOCKED_DIRECTIVES: Record<string, string> = {
   "font-src": "'self' data:",
   "worker-src": "'self'",
   "manifest-src": "'self'",
-  "frame-src": "'none'",
+  "frame-src": "'self'",
   "object-src": "'none'",
   "frame-ancestors": "'none'",
   "base-uri": "'self'",
@@ -155,7 +156,13 @@ const LOCKED_DIRECTIVES: Record<string, string> = {
 // Endpoints a phone never reaches, on the canonical path. Each either outlives a sign-out (minting server pairing codes
 // or credentials), reaches past the session into the host (debug dumps, plugin installs, MCP servers that run commands,
 // integration connect commands), or loosens LocalCode itself (config). Reads stay open so the app can show them.
-const BLOCKED_ANY_METHOD = [/^\/auth(\/|$)/, /^\/api\/pair(\/|$)/, /^\/api\/debug(\/|$)/, /^\/api\/experimental\/persistent-pty\/handoff$/]
+const BLOCKED_ANY_METHOD = [
+  /^\/auth(\/|$)/,
+  /^\/api\/pair(\/|$)/,
+  /^\/api\/debug(\/|$)/,
+  /^\/api\/rpc(\/|$)/,
+  /^\/api\/experimental\/persistent-pty\/handoff$/,
+]
 const BLOCKED_WRITES = [
   /^\/api\/credential(\/|$)/,
   /^\/api\/plugin(\/|$)/,
@@ -164,6 +171,11 @@ const BLOCKED_WRITES = [
   /^\/api\/experimental\/integration(\/|$)/,
   /^\/api\/experimental\/config(\/|$)/,
   /^\/api\/config(\/|$)/,
+  // Scheduled runs and saved permission rules outlive a sign-out; environment changes and imports reach past it.
+  /^\/api\/experimental\/schedule(\/|$)/,
+  /^\/api\/permission\/saved(\/|$)/,
+  /^\/api\/session\/[^/]+\/environment$/,
+  /^\/api\/experimental\/session\/import$/,
 ]
 // Connecting or disconnecting an MCP server that is already configured is a normal action from the phone.
 const ALLOWED_WRITES = [/^\/api\/experimental\/mcp\/[^/]+\/(connect|disconnect)$/]
@@ -171,7 +183,7 @@ const ALLOWED_WRITES = [/^\/api\/experimental\/mcp\/[^/]+\/(connect|disconnect)$
 export function blockedRoute(canonical: string, method: string) {
   if (BLOCKED_ANY_METHOD.some((rule) => rule.test(canonical))) return true
   if (method === "GET" || method === "HEAD") return false
-  if (ALLOWED_WRITES.some((rule) => rule.test(canonical))) return false
+  if (method === "POST" && ALLOWED_WRITES.some((rule) => rule.test(canonical))) return false
   return BLOCKED_WRITES.some((rule) => rule.test(canonical))
 }
 
@@ -213,7 +225,9 @@ export function make(input: {
   readonly notify?: (message: string) => void
   readonly now?: () => number
   readonly isLocal?: (address: string) => boolean
+  readonly lock?: <T>(fn: () => T) => T
 }) {
+  const withLock = input.lock ?? fileLock
   const isLocal = input.isLocal ?? ((address: string) => localAddresses().has(address))
   const now = input.now ?? Date.now
   const upstream = new URL(input.target)
@@ -222,7 +236,7 @@ export function make(input: {
   const verifyPeer = input.verifyPeer ?? sameTailscaleUser
   const tailscaleAvailable = input.tailscaleAvailable ?? (() => tailscaleCLI() !== undefined)
   const alert = input.notify ?? notify
-  let devices: StoredDevice[] = store.load().filter((device) => now() - device.lastSeen < DEVICE_IDLE_MS)
+  let devices: StoredDevice[] = (store.load() ?? []).filter((device) => now() - device.lastSeen < DEVICE_IDLE_MS)
   
   let lastWrite = now()
   let listeners: http.Server[] = []
@@ -250,9 +264,18 @@ export function make(input: {
   }
   // Every write starts from what is stored now, so two LocalCode windows never undo each other's changes.
   const live = (list: StoredDevice[]) => list.filter((device) => now() - device.lastSeen < DEVICE_IDLE_MS)
+  // Under a lock shared by every LocalCode window, so a sign-out cannot be undone by another window's write landing after
+  // it. When the store cannot be read, the change applies to this window only and nothing is written.
   const write = (change: (stored: StoredDevice[]) => StoredDevice[]) => {
-    devices = live(change(store.load()))
-    store.save(devices)
+    withLock(() => {
+      const stored = store.load()
+      if (stored === undefined) {
+        devices = live(change(devices))
+        return
+      }
+      devices = live(change(stored))
+      store.save(devices)
+    })
     lastWrite = now()
     lastRefresh = now()
   }
@@ -261,8 +284,9 @@ export function make(input: {
     if (now() - lastRefresh < STORE_REFRESH_MS) return
     lastRefresh = now()
     const raw = store.load()
+    if (raw === undefined) return
     const stored = live(raw)
-    if (stored.length !== raw.length) store.save(stored)
+    if (stored.length !== raw.length) write((list) => list)
     const keep = new Set(stored.map((device) => device.hash))
     for (const device of devices) if (!keep.has(device.hash)) cut(device.id)
     const seen = new Map(devices.map((device) => [device.hash, device.lastSeen]))
@@ -278,8 +302,9 @@ export function make(input: {
   }
   const peerAddress = (socket: Socket) => (socket.remoteAddress ?? "").replace(/^::ffff:/, "")
 
-  // Of the cookie values presented, exactly one may belong to a device paired from this peer. A value tossed in from
-  // another port on this host cannot sign anyone in and cannot sign the owner out either.
+  // Of the cookie values presented, exactly one may belong to a device paired from this peer, so a value tossed in from
+  // another port on this host cannot sign anyone in. (A page on another port can still overwrite or flood the cookie
+  // and sign the phone out until it pairs again; cookies are not isolated by port. That is a nuisance, not a way in.)
   const findDevice = (tokens: ReadonlyArray<string>, peer: string) => {
     refresh()
     const matches = tokens
@@ -360,8 +385,9 @@ export function make(input: {
         res,
         200,
         page(
-          `Type ${request.check.slice(0, 3)} ${request.check.slice(3)} on your Mac`,
-          `LocalCode on your Mac is asking whether this ${request.name} may control it. Type these six digits there to allow it. This page continues by itself.`,
+          "Type this code on your Mac",
+          `LocalCode is asking whether this ${request.name} may control it. Type the six digits in LocalCode on your Mac to allow it. This page continues by itself.`,
+          request.check,
         ),
         { refresh: "2" },
       )
@@ -380,6 +406,9 @@ export function make(input: {
     respond(res, 303, "", {
       location: "/",
       "set-cookie": `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${COOKIE_MAX_AGE}`,
+      // A fresh start for this origin: nothing cached or registered here earlier (by anything that held this address
+      // while sharing was off) carries into the signed-in app.
+      "clear-site-data": '"cache", "storage"',
     })
   }
 
@@ -415,6 +444,22 @@ export function make(input: {
     if (connect && readOnly) return redeem(req, res, connect[1]!)
     const waiting = rawPath.match(/^\/auth\/wait\/([A-Za-z0-9_-]{16,64})$/)
     if (waiting && readOnly) return wait(req, res, waiting[1]!)
+
+    // No service worker on the phone: whatever registers at this origin is replaced by one that removes itself and
+    // every cache, so a worker planted while sharing was off cannot serve the next session.
+    if (canonical === "/sw.js" || canonical === "/registersw.js") {
+      res.writeHead(200, {
+        ...SECURITY_HEADERS,
+        "content-type": "text/javascript; charset=utf-8",
+        "cache-control": "no-store",
+        "content-security-policy": "default-src 'none'",
+      })
+      return void res.end(
+        canonical === "/sw.js"
+          ? "self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.map(n=>caches.delete(n)))).then(()=>self.registration.unregister())))"
+          : "",
+      )
+    }
 
     const device = findDevice(cookies(req.headers.cookie, COOKIE), peerAddress(req.socket))
     if (!device)
@@ -657,10 +702,14 @@ export function basicAuthorization(auth: { readonly username: string; readonly p
 /** This Mac's Tailscale IPv4 addresses (100.64.0.0/10). */
 export function addresses(): ReadonlyArray<Address> {
   const found: Address[] = []
-  for (const entries of Object.values(os.networkInterfaces()))
+  // On macOS Tailscale is a utun interface; a Wi-Fi network using carrier-grade NAT also hands out 100.64/10
+  // addresses, and that must never count as Tailscale.
+  for (const [name, entries] of Object.entries(os.networkInterfaces())) {
+    if (process.platform === "darwin" && !name.startsWith("utun")) continue
     for (const entry of entries ?? [])
       if (!entry.internal && entry.family === "IPv4" && isTailscale(entry.address))
         found.push({ kind: "tailscale", host: entry.address })
+  }
   return found.filter((item, index) => found.findIndex((other) => other.host === item.host) === index)
 }
 
@@ -687,7 +736,21 @@ function tailscaleCLI() {
       if (!info.isFile()) continue
       if (info.uid !== 0 && info.uid !== uid) continue
       if (info.mode & 0o022) continue
-      return real
+      // Every directory above it must be just as closed, or the file could be swapped.
+      let dir = path.dirname(real)
+      let safe = true
+      while (true) {
+        const parent = statSync(dir)
+        if ((parent.uid !== 0 && parent.uid !== uid) || parent.mode & 0o022) {
+          // A root-owned sticky directory (like /tmp) still lets others create files; never trust those either.
+          safe = false
+          break
+        }
+        const up = path.dirname(dir)
+        if (up === dir) break
+        dir = up
+      }
+      if (safe) return real
     } catch {}
   }
   return undefined
@@ -740,24 +803,22 @@ export function deviceName(agent: string | undefined) {
   return browser ? `${device} (${browser})` : device
 }
 
-// The path as the server will route it: percent-decoded (repeatedly, so double encoding cannot hide a segment),
-// slashes collapsed, dot segments resolved, case-folded, no trailing slash. undefined when it cannot be decoded.
+// The path as the server's router will see it, or undefined when it could be read two ways. The router cuts the
+// target at "?", ";" or "#" and decodes once; a raw "#" or ";", or an encoded "/", "\\", "." or "%" (double
+// encoding), could make the router see a different path than this check, so all of them are refused outright.
+// What is left is decoded once, slashes collapsed, dot segments resolved, case-folded, without a trailing slash.
 export function canonicalPath(path: string): string | undefined {
-  let current = path
-  for (let i = 0; i < 4; i++) {
-    let next: string
-    try {
-      next = decodeURIComponent(current)
-    } catch {
-      return undefined
-    }
-    if (next === current) break
-    current = next
+  if (/[#;\\]/.test(path)) return undefined
+  if (/%(2f|5c|2e|25|3b|23|3f|0[0-9a-f]|1[0-9a-f]|7f)/i.test(path)) return undefined
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(path)
+  } catch {
+    return undefined
   }
-  // Control characters, backslashes and ";" (the router ends a path at ";") are refused rather than interpreted.
-  if (/[\u0000-\u001f\\;]/.test(current)) return undefined
+  if (/[\u0000-\u001f\u007f]/.test(decoded)) return undefined
   const out: string[] = []
-  for (const segment of current.split("/")) {
+  for (const segment of decoded.split("/")) {
     if (segment === "" || segment === ".") continue
     if (segment === "..") out.pop()
     else out.push(segment.toLowerCase())
@@ -790,9 +851,23 @@ function safeEqual(a: Buffer, b: Buffer) {
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
-function page(title: string, body: string) {
+// The pages the proxy itself serves (pairing, refusals): LocalCode's mark and colours, light or dark with the system,
+// no script, safe-area aware. `check` shows the six approval digits large enough to read across a desk.
+function page(title: string, body: string, check?: string) {
   const escape = (value: string) => value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>LocalCode</title><style>body{font:17px -apple-system,system-ui,sans-serif;background:#0f1113;color:#f2f4f5;margin:0;padding:max(48px,env(safe-area-inset-top)) 24px;}h1{font-size:22px}p{color:#aab}</style></head><body><h1>${escape(title)}</h1><p>${escape(body)}</p></body></html>`
+  const mark = `<svg viewBox="2 2 28 28" width="44" height="44" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="square" stroke-linejoin="miter"><path d="M4 27V13L16 5L28 13V27Z"/><path d="M11 17.5L13.5 20L11 22.5"/></g><rect x="17" y="17.5" width="5" height="5" fill="#5f87ff"/></svg>`
+  const digits = check ? `<p class="check" id="check" aria-label="${escape(check.split("").join(" "))}">${escape(check.slice(0, 3))} ${escape(check.slice(3))}</p>` : ""
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light dark"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f1113"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f7f8"><title>LocalCode</title><style>
+:root{--bg:#f5f7f8;--surface:#ffffff;--text:#0b0e11;--muted:#5a6672;--line:#cdd3da;--accent:#2457e6}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1113;--surface:#171c21;--text:#f2f4f5;--muted:#8c98a3;--line:#232a2d;--accent:#5f87ff}}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;min-height:100dvh;background:var(--bg);color:var(--text);font:17px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;display:flex;flex-direction:column;justify-content:center;padding:max(32px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) max(32px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left))}
+main{max-width:420px;width:100%;margin:0 auto}
+.brand{display:flex;align-items:center;gap:12px;color:var(--text);margin-bottom:28px;font:600 20px/1 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:-.01em}
+h1{font-size:24px;line-height:1.25;font-weight:650;letter-spacing:-.015em;margin:0 0 12px}
+p{margin:0;color:var(--muted)}
+.check{margin:24px 0;padding:22px 0;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--accent);text-align:center;font:600 44px/1 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:.08em;font-variant-numeric:tabular-nums}
+</style></head><body><main><div class="brand">${mark}<span>localcode</span></div><h1>${escape(title)}</h1>${digits}<p>${escape(body)}</p></main></body></html>`
 }
 
 // A notification on the Mac for every pairing request, so one the owner did not start is visible. The message is an
@@ -813,6 +888,30 @@ function notify(message: string) {
     { timeout: 5000 },
     () => {},
   )
+}
+
+// A lock directory shared by every LocalCode process of this user; a lock older than 10 s is from a crashed process.
+function fileLock<T>(fn: () => T): T {
+  const dir = path.join(os.homedir(), ".local", "share", "localcode-agent", "remote-devices.lock")
+  mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 })
+  const deadline = Date.now() + 3000
+  while (true) {
+    try {
+      mkdirSync(dir, { mode: 0o700 })
+      break
+    } catch {
+      try {
+        if (Date.now() - statSync(dir).mtimeMs > 10_000) rmSync(dir, { recursive: true, force: true })
+      } catch {}
+      if (Date.now() > deadline) break // never wedge the UI; worst case is the race the lock narrows
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25)
+    }
+  }
+  try {
+    return fn()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 }
 
 // Paired devices: only token hashes. macOS keeps them in the login Keychain; elsewhere a 0600 file.
@@ -859,8 +958,9 @@ function deviceStore(): DeviceStore {
               stdio: ["ignore", "pipe", "ignore"],
             }),
           )
-        } catch {
-          return []
+        } catch (error: any) {
+          // 44: no such item yet (nothing paired). Anything else (locked keychain, timeout) is "unknown".
+          return error?.status === 44 ? [] : undefined
         }
       },
       // Synchronous so writes land in order. Only hashes and labels pass through argv; none of it signs anyone in.
@@ -880,8 +980,8 @@ function deviceStore(): DeviceStore {
     load: () => {
       try {
         return parse(readFileSync(file, "utf8"))
-      } catch {
-        return []
+      } catch (error: any) {
+        return error?.code === "ENOENT" ? [] : undefined
       }
     },
     save: (list) => {

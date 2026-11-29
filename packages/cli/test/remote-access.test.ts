@@ -33,6 +33,7 @@ function makeRemote(target: string) {
     notify: (message) => void notes.push(message),
     now: () => clock,
     isLocal: () => localPeer,
+    lock: (fn) => fn(),
   })
 }
 
@@ -93,7 +94,7 @@ async function pairDevice(options: { approve?: boolean } = {}) {
 // The six digits the phone's wait page shows, as the owner would read them off the iPhone.
 async function checkDigits(wait: string) {
   const body = await (await fetch(`${base}${wait}`, { redirect: "manual" })).text()
-  return body.match(/Type (\d{3}) (\d{3}) on your Mac/)!.slice(1).join("")
+  return body.match(/id="check"[^>]*>(\d{3}) (\d{3})</)!.slice(1).join("")
 }
 
 function rawRequest(lines: string) {
@@ -335,6 +336,15 @@ describe("requests", () => {
       "/api/%70air",
       "/api/%2570air",
       "/api/pair;x",
+      "/api/pair#x",
+      "/api/experimental/mcp/x%2Fconnect",
+      "/api/experimental/mcp/x%2fconnect",
+      "/api/%2e%2e/api/pair",
+      "/api/experimental/schedule",
+      "/api/permission/saved/abc",
+      "/api/session/abc/environment",
+      "/api/rpc/abc/run",
+      "/api/experimental/session/import",
       "/auth/connect/abcdefghijklmnopqrstuvwxyz",
       "/AUTH/anything",
       "/api/debug/heap-dump",
@@ -350,6 +360,42 @@ describe("requests", () => {
       expect([400, 403]).toContain(response.status)
     }
     expect(seen.length).toBe(before)
+  })
+
+  test("raw '#' targets and encoded MCP adds never reach the server", async () => {
+    const { cookie } = await pairDevice()
+    const host = new URL(base).host
+    const before = seen.length
+    for (const line of [`POST /api/pair#x HTTP/1.1`, `PUT /api/experimental/mcp/x%2Fconnect HTTP/1.1`, `PUT /api/experimental/mcp/x/connect HTTP/1.1`]) {
+      await rawRequest(`${line}\r\nHost: ${host}\r\nCookie: ${cookie}\r\nOrigin: ${base}\r\nContent-Length: 0\r\n\r\n`)
+    }
+    expect(seen.length).toBe(before)
+  })
+
+  test("the phone gets a self-removing service worker, and approval clears old site data", async () => {
+    const sw = await fetch(`${base}/sw.js`)
+    expect(await sw.text()).toContain("unregister")
+    const { second } = await pairDevice()
+    expect(second.headers.get("clear-site-data")).toContain("storage")
+  })
+
+  test("an unreadable device store is never written back as empty", async () => {
+    const { cookie } = await pairDevice()
+    const real = saved
+    let reads = 0
+    const flaky = RemoteAccess.make({
+      target: base,
+      store: { load: () => (reads++ === 0 ? real : undefined), save: (list) => void (saved = [...list]) },
+      discover: () => [{ kind: "tailscale", host: "127.0.0.1" }],
+      verifyPeer: async () => true,
+      tailscaleAvailable: () => true,
+      isLocal: () => false,
+      lock: (fn) => fn(),
+      now: () => clock,
+    })
+    flaky.revoke()
+    expect(saved).toEqual(real)
+    expect(cookie).toBeTruthy()
   })
 
   test("reads and normal writes still reach the server", async () => {
@@ -436,7 +482,10 @@ describe("helpers", () => {
 
   test("canonicalPath decodes, folds and resolves", () => {
     expect(RemoteAccess.canonicalPath("/API//Server/./x/../Pair/")).toBe("/api/server/pair")
-    expect(RemoteAccess.canonicalPath("/api/server/%2570air")).toBe("/api/server/pair")
+    expect(RemoteAccess.canonicalPath("/api/server/%2570air")).toBeUndefined()
+    expect(RemoteAccess.canonicalPath("/api/server/%70air")).toBe("/api/server/pair")
+    expect(RemoteAccess.canonicalPath("/api/x%2Fy")).toBeUndefined()
+    expect(RemoteAccess.canonicalPath("/api/pair#x")).toBeUndefined()
     expect(RemoteAccess.canonicalPath("/%E0%A4%A")).toBeUndefined()
     expect(RemoteAccess.canonicalPath("/a%00b")).toBeUndefined()
   })

@@ -546,7 +546,11 @@ function App() {
     let seen = 0
     const off = remote.onChange(() => {
       const count = remote.state()?.requests.length ?? 0
-      if (count > seen) dialog.replace(() => <DialogRemote />)
+      if (count > seen) {
+        // Never cover another dialog (a permission prompt, say); point the owner to /remote instead.
+        if (dialog.stack.length === 0) dialog.replace(() => <DialogRemote />)
+        else toast.show({ variant: "warning", message: "A phone asks to control LocalCode. Open /remote to answer." })
+      }
       seen = count
     })
     onCleanup(off)

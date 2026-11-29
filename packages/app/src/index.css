@@ -412,3 +412,29 @@
     padding-block: 0;
   }
 }
+
+/* LocalCode on iPhone: Safari must not resize text on rotation, flash a grey box on tap, wait for a double tap,
+   or zoom into the composer (it zooms into any field under 16px). */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (pointer: coarse) {
+  button,
+  a,
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  [role="option"] {
+    touch-action: manipulation;
+  }
+
+  input,
+  textarea,
+  select,
+  [contenteditable="true"] {
+    font-size: max(16px, 1em);
+  }
+}

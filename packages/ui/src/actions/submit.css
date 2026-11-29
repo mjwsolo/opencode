@@ -79,3 +79,17 @@
     cursor: not-allowed;
   }
 }
+
+@layer components {
+  /* LocalCode: the composer's Send is the one primary action, in LocalCode blue in both schemes (white text on
+     #5f87ff and #2457e6 both pass WCAG AA for this size). Contrast icon buttons keep their neutral look. */
+  :is([data-component="button-v2"], [data-component="icon-button-v2"])[data-variant="submit"],
+  [data-color-scheme="dark"] :is([data-component="button-v2"], [data-component="icon-button-v2"])[data-variant="submit"] {
+    --submit-highlight: var(--v2-alpha-light-20);
+    background-image:
+      linear-gradient(180deg, var(--submit-highlight) 0%, var(--v2-alpha-light-0) 100%),
+      linear-gradient(90deg, var(--v2-background-bg-accent) 0%, var(--v2-background-bg-accent) 100%);
+    color: #ffffff;
+    text-shadow: 0 0.5px 0.5px rgba(0, 0, 0, 0.25);
+  }
+}

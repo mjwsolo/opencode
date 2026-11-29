@@ -42,7 +42,7 @@ import {
 import { NewSessionBranch } from "./workspace/selector"
 import { NewSessionBrickBreaker } from "./brick-breaker"
 import { NewSessionPinBoard } from "./pin-board"
-import { NewSessionWordmark } from "./wordmark"
+import { Logo } from "@opencode/ui/logo"
 import {
   createWordmarkState,
   selectBrickBreaker,
@@ -76,7 +76,7 @@ export function NewSessionView(props: {
   const settings = useSettings()
 
   const [wordmark, setWordmark] = createSignal(createWordmarkState(false))
-  const [logo, setLogo] = createSignal<HTMLDivElement>()
+  const [logo] = createSignal<HTMLDivElement>()
 
   const dispatchWordmark = (event: WordmarkEvent) =>
     untrack(() => {
@@ -114,13 +114,15 @@ export function NewSessionView(props: {
         />
         <div class="absolute inset-x-0 top-[25.375%] flex justify-center px-6">
           <div class={NEW_SESSION_CONTENT_WIDTH}>
-            <NewSessionWordmark
-              ref={setLogo}
-              state={wordmark}
-              onEvent={dispatchWordmark}
-              play
-              sound={settings.sounds.interfaceEnabled}
-            />
+            {/* LocalCode's mark and wordmark. Upstream's animated pixel wordmark (and the pin board and game hidden in
+                it) spells OpenCode, so it is not mounted; without its box the pin board never opens. */}
+            <div
+              data-component="new-session-wordmark"
+              aria-hidden="true"
+              class="pointer-events-none mx-auto w-3/5 max-w-[360px] text-v2-text-text-base opacity-25"
+            >
+              <Logo class="block aspect-[234/42] w-full" />
+            </div>
             <div class="mt-8 flex flex-col gap-3">
               <div data-slot="new-session-composer" class="flex flex-col gap-1">
                 <div class="relative z-10">

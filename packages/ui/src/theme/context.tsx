@@ -65,7 +65,7 @@ function knownThemes() {
 
 const names = new Map(
   Object.entries({
-    "oc-2": "OpenCode",
+    "oc-2": "LocalCode",
     amoled: "AMOLED",
     aura: "Aura",
     ayu: "Ayu",
@@ -167,12 +167,12 @@ function applyThemeCss(theme: DesktopTheme, themeId: string, mode: "light" | "da
   ensureThemeStyleElement().textContent = fullCss
   document.documentElement.dataset.theme = themeId
   document.documentElement.dataset.colorScheme = mode
-  document.documentElement.style.backgroundColor = isDark ? "#080808" : "#fafafa"
+  // LocalCode ink (#0f1113) and bone (#f5f7f8), the app icon's and docs' page colours.
+  document.documentElement.style.backgroundColor = isDark ? "#0f1113" : "#f5f7f8"
 
-  // Update theme-color meta tag to match light/dark mode
-  const meta = document.querySelector('meta[name="theme-color"]')
-
-  if (meta) meta.setAttribute("content", isDark ? "#080808" : "#fafafa")
+  // Every theme-color tag (one per colour scheme) follows the app's chosen mode, so Safari's bars match it.
+  for (const meta of document.querySelectorAll('meta[name="theme-color"]'))
+    meta.setAttribute("content", isDark ? "#0f1113" : "#f5f7f8")
 }
 
 function cacheThemeVariants(theme: DesktopTheme) {

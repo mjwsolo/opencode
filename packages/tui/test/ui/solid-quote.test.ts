@@ -15,8 +15,7 @@ for (const streaming of [false, true]) test(`quote background stays continuous (
     bg: background,
     treeSitterClient: parser,
     streaming,
-    internalBlockMode: "top-level",
-    renderNode: (token, context) => token.type === "blockquote" ? solidQuoteBorder(context.defaultRender()) : undefined,
+    renderBlock: (block, context) => (block.kind === "quote" ? solidQuoteBorder(context.defaultRender()) : undefined),
   })
   try {
     setup.renderer.root.add(markdown)

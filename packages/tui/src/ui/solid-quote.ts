@@ -13,10 +13,10 @@ export function solidQuoteBorder(node: Renderable | null) {
   return node
 }
 
-type RenderNode = NonNullable<MarkdownOptions["renderNode"]>
+type RenderBlock = NonNullable<MarkdownOptions["renderBlock"]>
 
-/** Block quotes get a solid painted bar; every other node goes to the plugins' renderer. */
-export function withSolidQuotes(render: MarkdownOptions["renderNode"]): RenderNode {
-  return (token, context) =>
-    token.type === "blockquote" ? solidQuoteBorder(context.defaultRender()) : render?.(token, context)
+/** Block quotes get a solid painted bar; every other block goes to the plugins' renderer. */
+export function withSolidQuotes(render: MarkdownOptions["renderBlock"]): RenderBlock {
+  return (block, context) =>
+    block.kind === "quote" ? solidQuoteBorder(context.defaultRender()) : render?.(block, context)
 }

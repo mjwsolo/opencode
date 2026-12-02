@@ -2,7 +2,6 @@ import { createContext, createSignal, onCleanup, useContext, type ParentProps, S
 import { createStore } from "solid-js/store"
 import { useTheme } from "../context/theme"
 import { useRenderer, useTerminalDimensions } from "@opentui/solid"
-import { SplitBorder } from "./border"
 import { TextAttributes } from "@opentui/core"
 import { errorMessage } from "../util/error"
 export type ToastOptions = {
@@ -15,6 +14,8 @@ export type ToastOptions = {
     run: () => void
   }
 }
+const marks = { info: "•", success: "✓", warning: "!", error: "✕" } as const
+
 type ToastInput = Omit<ToastOptions, "duration"> & { duration?: number }
 
 function ToastSurface(props: {
@@ -39,9 +40,11 @@ function ToastSurface(props: {
       attributes={hovered() && props.toast.action ? TextAttributes.BOLD : undefined}
       fg={hovered() ? theme.text.action.primary.base : theme.text.muted}
     >
-      {props.toast.action ? `› ${props.toast.action.label}` : "x"}
+      {`› ${props.toast.action?.label}`}
     </text>
   )
+  // One quiet line: a small coloured mark says what kind it is, a click dismisses it.
+  const mark = () => <text flexShrink={0} marginRight={1} fg={theme.text.feedback[props.toast.variant].base}>{marks[props.toast.variant]}</text>
 
   return (
     <box
@@ -54,11 +57,7 @@ function ToastSurface(props: {
       maxWidth={Math.min(60, dimensions().width - 6)}
       justifyContent="center"
       alignItems="flex-start"
-      borderColor={theme.text.feedback[props.toast.variant].base}
-      // Solid painted bars: no glyph gaps between rows in any terminal font.
-      backgroundColor={theme.text.feedback[props.toast.variant].base}
-      border={["left", "right"]}
-      customBorderChars={{ ...SplitBorder.customBorderChars, vertical: " " }}
+      backgroundColor={theme.background.raised.high}
       renderAfter={function () {
         // The host terminal draws its cursor above TUI cells, regardless of paint order.
         const cursor = renderer.getCursorState()
@@ -76,36 +75,35 @@ function ToastSurface(props: {
     >
       <box
         width="100%"
-        paddingLeft={2}
-        paddingRight={2}
-        paddingTop={1}
-        paddingBottom={1}
-        backgroundColor={theme.background.raised.high}
+        paddingLeft={1}
+        paddingRight={1}
       >
         <Show
           when={props.toast.title}
           fallback={
             <box flexDirection="row" width="100%">
+              {mark()}
               <text fg={theme.text.base} wrapMode="word" flexGrow={1}>
                 {props.toast.message}
               </text>
-              {affordance()}
+              <Show when={props.toast.action}>{affordance()}</Show>
             </box>
           }
         >
-          <box flexDirection="row" width="100%" marginBottom={1}>
+          <box flexDirection="row" width="100%">
+            {mark()}
             <text attributes={TextAttributes.BOLD} fg={theme.text.base}>
               {props.toast.title}
             </text>
             <box flexGrow={1} />
-            {affordance()}
+            <Show when={props.toast.action}>{affordance()}</Show>
           </box>
-          <text fg={theme.text.base} wrapMode="word" width="100%">
+          <text fg={theme.text.muted} wrapMode="word" width="100%" paddingLeft={2}>
             {props.toast.message}
           </text>
         </Show>
         <Show when={props.pending}>
-          <text fg={theme.text.muted} marginTop={1}>
+          <text fg={theme.text.muted} paddingLeft={2}>
             +{props.pending} more
           </text>
         </Show>

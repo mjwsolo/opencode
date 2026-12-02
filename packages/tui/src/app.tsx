@@ -659,7 +659,7 @@ function App() {
 
     await clipboard
       .write(text)
-      .then(() => toast.show({ message: "Copied to clipboard", variant: "info" }))
+      .then(() => toast.show({ message: "Copied to clipboard", variant: "success" }))
       .catch(toast.error)
 
     renderer.clearSelection()

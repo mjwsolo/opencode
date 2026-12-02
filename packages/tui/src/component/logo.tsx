@@ -1,76 +1,41 @@
 import { RGBA, TextAttributes } from "@opentui/core"
-import { For, Show, createSignal, onCleanup, onMount } from "solid-js"
+import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js"
 import { useTerminalDimensions } from "@opentui/solid"
+import os from "os"
 import { useTheme } from "../context/theme"
-import { slogan } from "../logo"
-import { mascotBlink, mascotColors, mascotFps, mascotIntro } from "../mascot"
+import { useTuiApp } from "../context/runtime"
+import { useLocal } from "../context/local"
+import { controlUrl, lastStatus } from "../util/localcode"
 
-const colors = Object.fromEntries(
-  Object.entries(mascotColors).map(([key, hex]) => [key, RGBA.fromHex(hex)]),
-) as Record<keyof typeof mascotColors, RGBA>
+const blue = RGBA.fromHex("#5B86FF")
 
-type Cell = { char: string; fg?: RGBA; bg?: RGBA }
+// The mascot: a little house with eyes, arms and legs. The eyes are the gaps in ▛ and ▜; a wink
+// fills the right one in.
+const open = ["  ▗▟█▙▖  ", " ▐▛███▜▌ ", "▝▐█████▌▘", "  ▘▘ ▝▝  "]
+const wink = ["  ▗▟█▙▖  ", " ▐▛████▌ ", "▝▐█████▌▘", "  ▘▘ ▝▝  "]
 
-// Two pixel rows per terminal row: the upper half block takes the top pixel as its colour and the
-// bottom pixel as its background, so the mascot keeps square pixels.
-function cells(rows: string[]): Cell[][] {
-  const out: Cell[][] = []
-  for (let y = 0; y < rows.length; y += 2) {
-    const top = rows[y]
-    const bottom = rows[y + 1] ?? ".".repeat(top.length)
-    const line: Cell[] = []
-    for (let x = 0; x < top.length; x++) {
-      const t = colors[top[x] as keyof typeof colors]
-      const b = colors[bottom[x] as keyof typeof colors]
-      if (t && b) line.push({ char: "▀", fg: t, bg: b })
-      else if (t) line.push({ char: "▀", fg: t })
-      else if (b) line.push({ char: "▄", fg: b })
-      else line.push({ char: " " })
-    }
-    out.push(line)
-  }
-  return out
-}
-
-const intro = mascotIntro.flatMap(([rows, hold]) => Array.from({ length: hold }, () => cells(rows)))
-const rest = intro[intro.length - 1]
-const blink = cells(mascotBlink)
-
-// The mascot from the videos: it hops and waves once when localcode opens, then stands and
-// blinks now and then.
 function Mascot() {
-  const [frame, setFrame] = createSignal(intro[0])
+  const [rows, setRows] = createSignal(open)
   onMount(() => {
-    let i = 0
     let timer: ReturnType<typeof setTimeout> | undefined
-    const idle = () => {
+    const winkOnce = (after: number) => {
       timer = setTimeout(() => {
-        setFrame(blink)
+        setRows(wink)
         timer = setTimeout(() => {
-          setFrame(rest)
-          idle()
-        }, 140)
-      }, 4500 + Math.random() * 3000)
+          setRows(open)
+          winkOnce(6000 + Math.random() * 4000)
+        }, 450)
+      }, after)
     }
-    const play = () => {
-      i++
-      if (i < intro.length) {
-        setFrame(intro[i])
-        timer = setTimeout(play, 1000 / mascotFps)
-        return
-      }
-      setFrame(rest)
-      idle()
-    }
-    timer = setTimeout(play, 1000 / mascotFps)
+    winkOnce(500)
     onCleanup(() => clearTimeout(timer))
   })
   return (
-    <box>
-      <For each={frame()}>
-        {(line) => (
-          <text selectable={false}>
-            <For each={line}>{(cell) => <span style={{ fg: cell.fg, bg: cell.bg }}>{cell.char}</span>}</For>
+    <box flexShrink={0}>
+      <For each={rows()}>
+        {(row) => (
+          <text fg={blue} selectable={false} wrapMode="none">
+            {row}
           </text>
         )}
       </For>
@@ -78,33 +43,46 @@ function Mascot() {
   )
 }
 
+function shortPath(dir: string) {
+  const home = os.homedir()
+  return dir === home || dir.startsWith(home + "/") ? "~" + dir.slice(home.length) : dir
+}
+
+// Home header: the mascot on the left, then name and version, the model, and the folder.
 export function Logo() {
   const theme = useTheme()
+  const app = useTuiApp()
+  const local = useLocal()
   const dimensions = useTerminalDimensions()
+  const model = createMemo(() => {
+    if (!controlUrl()) return local.model.parsed().model
+    const st = lastStatus()
+    if (st?.state === "loading" || st?.state === "downloading") return `Loading ${st.model ?? "model"}…`
+    return st?.current ? local.model.parsed().model : "No model loaded · /models"
+  })
+  const version = () => (app.version ? `v${app.version.replace(/^v/, "")}` : "")
+
+  const text = () => (
+    <box>
+      <text selectable={false} wrapMode="none">
+        <span style={{ fg: theme.text.base, attributes: TextAttributes.BOLD }}>localcode</span>
+        <span style={{ fg: theme.text.muted }}> {version()}</span>
+      </text>
+      <text fg={theme.text.muted} wrapMode="none">
+        {model()}
+      </text>
+      <text fg={theme.text.muted} wrapMode="none">
+        {shortPath(process.cwd())}
+      </text>
+    </box>
+  )
 
   return (
-    <Show when={dimensions().height >= 12}>
-      <Show
-        when={dimensions().height >= 22 && dimensions().width >= 54}
-        fallback={
-          <box alignItems="center">
-            <text fg={theme.text.base} attributes={TextAttributes.BOLD} selectable={false}>
-              localcode
-            </text>
-            <text fg={theme.text.muted}>{slogan}</text>
-          </box>
-        }
-      >
-        <box flexDirection="row" alignItems="center" gap={3}>
-          <Mascot />
-          <box>
-            <text fg={theme.text.base} attributes={TextAttributes.BOLD} selectable={false}>
-              localcode
-            </text>
-            <text fg={theme.text.muted}>{slogan}</text>
-          </box>
-        </box>
-      </Show>
+    <Show when={dimensions().width >= 44 && dimensions().height >= 14} fallback={text()}>
+      <box flexDirection="row" gap={3} alignItems="flex-start">
+        <Mascot />
+        {text()}
+      </box>
     </Show>
   )
 }

@@ -137,3 +137,17 @@ export async function refreshSupervisor() {
     .then(takeStatus)
     .catch(() => setStatus(undefined))
 }
+
+/** A model file name as people say it: "gemma-4-12b-it-UD-Q5_K_XL" -> "Gemma 4 12B (Q5)". */
+export function modelName(id: string) {
+  const base = id.replace(/\.gguf$/i, "").split("/").pop() ?? id
+  const quant = base.match(/[-_.](?:UD-)?I?Q(\d)(?:_[A-Z0-9]+)*$/i)
+  const rest = quant ? base.slice(0, quant.index) : base
+  const words = rest
+    .split(/[-_ ]+/)
+    // Active-parameter counts (A3B) are a detail; the total size is enough.
+    .filter((w) => w && !/^(it|instruct|chat|ud|gguf|hf|a\d+(\.\d+)?b)$/i.test(w))
+    .map((w) => w.replace(/^([A-Za-z]{2,})(\d[\d.]*)$/, "$1 $2"))
+    .map((w) => (/^\d+(\.\d+)?[bm]$/i.test(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1)))
+  return words.join(" ") + (quant ? ` (Q${quant[1]})` : "")
+}

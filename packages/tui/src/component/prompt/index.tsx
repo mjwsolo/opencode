@@ -60,6 +60,7 @@ import {
   modelLoaded,
   queuedModelName,
   supervisorKnown,
+  modelName,
 } from "../../util/localcode"
 import { BENCH_BLOCK_NOTE } from "../localcode-bench-math"
 import { useConnected } from "../use-connected"
@@ -2169,7 +2170,7 @@ export function Prompt(props: PromptProps) {
                       // A single agent (Build only) needs no label.
                       agent={store.mode === "shell" || local.agent.list().length > 1 ? agentLabel() : ""}
                       auto={local.permission.mode === "autoaccept"}
-                      model={localModelLabel() ?? promptDisplay().modelLabel}
+                      model={localModelLabel() ?? modelName(promptDisplay().modelLabel)}
                       provider={promptDisplay().providerLabel === "localcode" ? "" : promptDisplay().providerLabel}
                       variant={promptDisplay().variant}
                       muted={!!muted()}

@@ -5,7 +5,7 @@ import os from "os"
 import { useTheme } from "../context/theme"
 import { useTuiApp } from "../context/runtime"
 import { useLocal } from "../context/local"
-import { controlUrl, lastStatus } from "../util/localcode"
+import { controlUrl, lastStatus, modelName } from "../util/localcode"
 
 const blue = RGBA.fromHex("#5B86FF")
 
@@ -55,10 +55,10 @@ export function Logo() {
   const local = useLocal()
   const dimensions = useTerminalDimensions()
   const model = createMemo(() => {
-    if (!controlUrl()) return local.model.parsed().model
+    if (!controlUrl()) return modelName(local.model.parsed().model)
     const st = lastStatus()
     if (st?.state === "loading" || st?.state === "downloading") return `Loading ${st.model ?? "model"}…`
-    return st?.current ? local.model.parsed().model : "No model loaded · /models"
+    return st?.current ? modelName(local.model.parsed().model) : "No model loaded · /models"
   })
   const version = () => (app.version ? `v${app.version.replace(/^v/, "")}` : "")
 

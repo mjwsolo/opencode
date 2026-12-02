@@ -19,9 +19,8 @@ function Mcp(props: { context: Plugin.Context }) {
   const failed = createMemo(() => list().filter((item) => item.status.status === "failed").length)
   const count = createMemo(() => list().filter((item) => item.status.status === "connected").length)
 
-  // Only a failed server is worth a line on the home screen.
   return (
-    <Show when={failed()}>
+    <Show when={list().length}>
       <box gap={1} flexDirection="row" flexShrink={0} onMouseUp={() => props.context.keymap.dispatch("mcp.list")}>
         <text fg={props.context.theme.text.base}>
           <Switch>

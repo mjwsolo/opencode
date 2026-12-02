@@ -6,6 +6,7 @@ import { useTheme } from "../context/theme"
 import { useTuiApp } from "../context/runtime"
 import { useLocal } from "../context/local"
 import { controlUrl, lastStatus, modelName } from "../util/localcode"
+import { truncateFilePath } from "../ui/file-path"
 
 const blue = RGBA.fromHex("#5B86FF")
 
@@ -62,23 +63,27 @@ export function Logo() {
   })
   const version = () => (app.version ? `v${app.version.replace(/^v/, "")}` : "")
 
+  // Room for the three lines: the window minus the home padding, and the mascot and its gap when shown.
+  const wide = () => dimensions().width >= 44 && dimensions().height >= 14
+  const textWidth = () => dimensions().width - (dimensions().width < 44 ? 2 : 4) - (wide() ? 12 : 0)
+
   const text = () => (
-    <box>
+    <box flexShrink={1} minWidth={0}>
       <text selectable={false} wrapMode="none">
         <span style={{ fg: blue, attributes: TextAttributes.BOLD }}>localcode</span>
         <span style={{ fg: theme.text.muted }}> {version()}</span>
       </text>
-      <text fg={theme.text.muted} wrapMode="none">
+      <text fg={theme.text.muted} wrapMode="none" truncate>
         {model()}
       </text>
-      <text fg={theme.text.muted} wrapMode="none">
-        {shortPath(process.cwd())}
+      <text fg={theme.text.muted} wrapMode="none" truncate>
+        {truncateFilePath(shortPath(process.cwd()), Math.max(8, textWidth()))}
       </text>
     </box>
   )
 
   return (
-    <Show when={dimensions().width >= 44 && dimensions().height >= 14} fallback={text()}>
+    <Show when={wide()} fallback={text()}>
       <box flexDirection="row" gap={3} alignItems="flex-start">
         <Mascot />
         {text()}

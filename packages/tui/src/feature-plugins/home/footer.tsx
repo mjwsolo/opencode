@@ -8,7 +8,7 @@ export function homeFooterVisibility(width: number) {
   return {
     mcpCommand: width >= 64,
     pluginCommand: width >= 80,
-    version: width >= 64,
+    version: false,
   }
 }
 

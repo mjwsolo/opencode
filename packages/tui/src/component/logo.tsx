@@ -65,7 +65,7 @@ export function Logo() {
   const text = () => (
     <box>
       <text selectable={false} wrapMode="none">
-        <span style={{ fg: theme.text.base, attributes: TextAttributes.BOLD }}>localcode</span>
+        <span style={{ fg: blue, attributes: TextAttributes.BOLD }}>localcode</span>
         <span style={{ fg: theme.text.muted }}> {version()}</span>
       </text>
       <text fg={theme.text.muted} wrapMode="none">

@@ -2186,6 +2186,10 @@ export function Prompt(props: PromptProps) {
                       </text>
                     </box>
                   </Match>
+                  {/* The home screen header already shows the model and folder. */}
+                  <Match when={!props.sessionID && store.mode === "normal"}>
+                    <text />
+                  </Match>
                   <Match when={true}>
                     <box flexDirection="row" gap={1} flexShrink={1} minWidth={0} paddingLeft={1}>
                       <text fg={theme.hue.interactive[200]} flexShrink={0} attributes={TextAttributes.BOLD}>

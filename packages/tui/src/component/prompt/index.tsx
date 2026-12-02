@@ -1876,7 +1876,7 @@ export function Prompt(props: PromptProps) {
       // No session yet: show where the next session will be created.
       return currentLocation.ref ?? data.location.default()
     }
-    if (status() !== "idle") return
+    // Keep the folder line steady while the model works; it no longer blinks out on every message.
     return data.session.get(props.sessionID)?.location
   })
   const locationLabel = createMemo(() => {

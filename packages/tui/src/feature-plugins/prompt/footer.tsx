@@ -138,8 +138,11 @@ export default Plugin.define({
   setup(context) {
     context.ui.slot({
       append: "prompt.footer",
+      // The home screen stays clean: no hints under the prompt until a chat starts (shell mode keeps its exit hint).
       render: (props) => (
-        <PromptFooter context={context} sessionID={props.sessionID} mode={props.mode} showDetails={props.showDetails} />
+        <Show when={props.sessionID || props.mode !== "normal"}>
+          <PromptFooter context={context} sessionID={props.sessionID} mode={props.mode} showDetails={props.showDetails} />
+        </Show>
       ),
     })
   },

@@ -2154,11 +2154,13 @@ export function Prompt(props: PromptProps) {
                       </text>
                     </box>
                   </Match>
-                  {/* The home header shows the model and folder; this line only appears there for a non-default agent or a variant. */}
+                  {/* The home header shows the model and folder; this line only appears there with news: a download, a queued model, auto-approve, another agent or a variant. */}
                   <Match
                     when={
                       !props.sessionID &&
                       store.mode === "normal" &&
+                      !localModelLabel() &&
+                      local.permission.mode !== "autoaccept" &&
                       local.agent.current()?.id === local.agent.list()[0]?.id &&
                       !promptDisplay().variant
                     }
@@ -2178,7 +2180,7 @@ export function Prompt(props: PromptProps) {
                       // A single agent (Build only) needs no label.
                       agent={store.mode === "shell" || local.agent.list().length > 1 ? agentLabel() : ""}
                       auto={local.permission.mode === "autoaccept"}
-                      model={localModelLabel() ?? modelName(promptDisplay().modelLabel)}
+                      model={(localModelLabel() ?? promptDisplay().modelLabel).replace(promptDisplay().modelLabel, modelName(promptDisplay().modelLabel))}
                       provider={promptDisplay().providerLabel === "localcode" ? "" : promptDisplay().providerLabel}
                       variant={promptDisplay().variant}
                       muted={!!muted()}

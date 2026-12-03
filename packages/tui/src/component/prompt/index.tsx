@@ -763,7 +763,7 @@ export function Prompt(props: PromptProps) {
             toast.show({ variant: "warning", title: "Benchmark", message: "Load a model first (/models)", duration: 4000 })
             return
           }
-          await runBench(dialog, toast, st.current)
+          await runBench(dialog, toast, modelName(st.current))
         },
       },
       {
@@ -1827,7 +1827,7 @@ export function Prompt(props: PromptProps) {
     if (benchRunning()) return BENCH_BLOCK_NOTE
     const dl = backgroundDownload(lastStatus())
     const downloading = dl ? ` · downloading ${dl.model} ${downloadProgress(dl)}` : ""
-    if (modelLoaded()) return queued || downloading ? promptDisplay().modelLabel + queued + downloading : undefined
+    if (modelLoaded()) return queued || downloading ? modelName(promptDisplay().modelLabel) + queued + downloading : undefined
     // First run: nothing to chat with yet. The footer is narrow; the input placeholder says the rest.
     if (dl) return `Downloading ${downloadProgress(dl)}`
     // LocalCode: no "No model loaded" hint; sending anything opens /models.

@@ -5,7 +5,7 @@ import os from "os"
 import { useTheme } from "../context/theme"
 import { useTuiApp } from "../context/runtime"
 import { useLocal } from "../context/local"
-import { controlUrl, lastStatus, modelName, pendingHomeDirectory } from "../util/localcode"
+import { backgroundDownload, controlUrl, downloadProgress, lastStatus, modelName, pendingHomeDirectory } from "../util/localcode"
 import { useLocation } from "../context/location"
 import { useData } from "../context/data"
 import { truncateFilePath } from "../ui/file-path"
@@ -67,6 +67,9 @@ export function Logo() {
     if (!controlUrl()) return local.model.catalogReady ? modelName(local.model.parsed().model) : previous
     const st = lastStatus()
     if (st?.state === "loading" || st?.state === "downloading") return `Loading ${st.model ?? "model"}…`
+    // A first download: say how far along it is, not that nothing is loaded.
+    const dl = backgroundDownload(st)
+    if (!st?.current && dl) return `Downloading ${dl.model} ${downloadProgress(dl)}`
     if (!st?.current) return "No model loaded · /models"
     return local.model.catalogReady ? modelName(local.model.parsed().model) : previous
   }, "")

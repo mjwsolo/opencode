@@ -108,7 +108,7 @@ test("failed setup reports batched layer errors and disposes earlier and later s
     config: { animations: false, plugins: [{ package: plugin.directory, options: { fail: true } }] },
   })
   await setup.ready
-  await setup.waitForFrame((frame) => frame.includes("/ commands"))
+  await setup.waitForFrame((frame) => frame.includes("Ask anything"))
 
   await openPlugin(setup)
   await setup.waitForFrame((frame) => frame.includes("view error"))

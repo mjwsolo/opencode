@@ -5,7 +5,9 @@ import os from "os"
 import { useTheme } from "../context/theme"
 import { useTuiApp } from "../context/runtime"
 import { useLocal } from "../context/local"
-import { controlUrl, lastStatus, modelName } from "../util/localcode"
+import { controlUrl, lastStatus, modelName, pendingHomeDirectory } from "../util/localcode"
+import { useLocation } from "../context/location"
+import { useData } from "../context/data"
 import { truncateFilePath } from "../ui/file-path"
 
 const blue = RGBA.fromHex("#5B86FF")
@@ -55,12 +57,19 @@ export function Logo() {
   const app = useTuiApp()
   const local = useLocal()
   const dimensions = useTerminalDimensions()
-  const model = createMemo(() => {
-    if (!controlUrl()) return modelName(local.model.parsed().model)
+  const location = useLocation()
+  const data = useData()
+  // The folder new chats start in: a /cd in progress, else the chosen location, else where localcode was started.
+  const folder = () =>
+    pendingHomeDirectory() ?? location.ref?.directory ?? data.location.default().directory ?? process.cwd()
+  // Like the prompt's own label, keep the last name while a new folder's model catalog loads.
+  const model = createMemo<string>((previous) => {
+    if (!controlUrl()) return local.model.catalogReady ? modelName(local.model.parsed().model) : previous
     const st = lastStatus()
     if (st?.state === "loading" || st?.state === "downloading") return `Loading ${st.model ?? "model"}…`
-    return st?.current ? modelName(local.model.parsed().model) : "No model loaded · /models"
-  })
+    if (!st?.current) return "No model loaded · /models"
+    return local.model.catalogReady ? modelName(local.model.parsed().model) : previous
+  }, "")
   const version = () => (app.version ? `v${app.version.replace(/^v/, "")}` : "")
 
   // Room for the three lines: the window minus the home padding, and the mascot and its gap when shown.
@@ -77,7 +86,7 @@ export function Logo() {
         {model()}
       </text>
       <text fg={theme.text.muted} wrapMode="none" truncate>
-        {truncateFilePath(shortPath(process.cwd()), Math.max(8, textWidth()))}
+        {truncateFilePath(shortPath(folder()), Math.max(8, textWidth()))}
       </text>
     </box>
   )

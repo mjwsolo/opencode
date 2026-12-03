@@ -61,6 +61,7 @@ import {
   queuedModelName,
   supervisorKnown,
   modelName,
+  setPendingHomeDirectory,
 } from "../../util/localcode"
 import { BENCH_BLOCK_NOTE } from "../localcode-bench-math"
 import { useConnected } from "../use-connected"
@@ -278,7 +279,7 @@ export function Prompt(props: PromptProps) {
       (props.sessionID ? data.session.get(props.sessionID)?.projectID : undefined) ?? data.location.info()?.project.id,
     sessionID: () => props.sessionID,
   })
-  const [, setPendingDirectory] = createSignal<string>()
+  const setPendingDirectory = setPendingHomeDirectory
   Keymap.createLayer(() => ({
     mode: "global",
     enabled: !disabled(),
@@ -2153,8 +2154,15 @@ export function Prompt(props: PromptProps) {
                       </text>
                     </box>
                   </Match>
-                  {/* The home screen header already shows the model and folder. */}
-                  <Match when={!props.sessionID && store.mode === "normal"}>
+                  {/* The home header shows the model and folder; this line only appears there for a non-default agent or a variant. */}
+                  <Match
+                    when={
+                      !props.sessionID &&
+                      store.mode === "normal" &&
+                      local.agent.current()?.id === local.agent.list()[0]?.id &&
+                      !promptDisplay().variant
+                    }
+                  >
                     <text />
                   </Match>
                   <Match when={true}>

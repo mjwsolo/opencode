@@ -46,7 +46,7 @@ test.each([100, 44])("Ctrl-O is immediate, dismissible, and prunes cached deleti
   })
   try {
     await setup.ready
-    await setup.waitForFrame((frame) => frame.includes("commands"))
+    await setup.waitForFrame((frame) => frame.includes("Ask anything"))
     setup.mockInput.pressKey("o", { ctrl: true })
     await requested.promise
     await setup.renderOnce()
@@ -169,7 +169,7 @@ test.each(["dismissed", "refreshing"])(
     })
     try {
       await setup.ready
-      await setup.waitForFrame((frame) => frame.includes("commands"))
+      await setup.waitForFrame((frame) => frame.includes("Ask anything"))
       setup.mockInput.pressKey("o", { ctrl: true })
       await setup.waitForFrame((frame) => frame.includes(cached.title) && !frame.includes("Refreshing"))
       setup.mockInput.pressEscape()
@@ -225,7 +225,7 @@ test("boots on the simulation renderer with the terminal title enabled", async (
         yield* Effect.promise(async () => {
           await using app = await createAppFixture({ setup })
           await app.ready
-          await app.waitForFrame((frame) => frame.includes("commands"))
+          await app.waitForFrame((frame) => frame.includes("Ask anything"))
         })
       }),
     ),
@@ -1021,7 +1021,7 @@ test.each([false, true])("uses the resolved launch directory for new prompts (fa
   })
 
   await setup.ready
-  await setup.waitForFrame((frame) => frame.includes("localcode · Remote Model Provider"))
+  await setup.waitForFrame((frame) => frame.includes("Remote Model"))
   setup.mockInput.pressKey("F6")
   await setup.renderOnce()
   await setup.mockInput.typeText("REMOTE_READY")
@@ -1069,7 +1069,7 @@ test("error investigations repeatedly seed editable home drafts without creating
       return undefined
     },
   })
-  await setup.waitForFrame((frame) => frame.includes("commands"))
+  await setup.waitForFrame((frame) => frame.includes("Ask anything"))
 
   setup.mockInput.pressKey("F6")
   await setup.waitForFrame((frame) => frame.includes("MCP servers") && frame.includes("alpha"))
@@ -1306,7 +1306,7 @@ test("keeps the prompt display stable while a new location catalog loads", async
 
   try {
     await setup.ready
-    await setup.waitForFrame((frame) => frame.includes("localcode · Source Model Provider"))
+    await setup.waitForFrame((frame) => frame.includes("Source Model"))
     const agentSpan = () =>
       setup
         .captureSpans()
@@ -1337,15 +1337,15 @@ test("keeps the prompt display stable while a new location catalog loads", async
     ])
     await setup.renderOnce()
 
-    expect(setup.captureCharFrame()).toContain("localcode · Source Model Provider")
+    expect(setup.captureCharFrame()).toContain("Source Model")
     expect(agentSpan()?.fg.toInts()).toEqual(sourceAgentColor)
 
     catalog.resolve()
-    const resolved = await setup.waitForFrame((frame) => frame.includes("localcode · Target Model provider"))
+    const resolved = await setup.waitForFrame((frame) => frame.includes("Target Model"))
     expect(resolved).not.toContain("Source Model")
 
     providerCatalog.resolve()
-    await setup.waitForFrame((frame) => frame.includes("localcode · Target Model Provider"))
+    await setup.waitForFrame((frame) => frame.includes("Target Model"))
   } finally {
     locationCatalog.resolve()
     catalog.resolve()
@@ -1358,7 +1358,7 @@ test("configured app binding opens settings", async () => {
     config: { animations: false, keybinds: { "opencode.settings": "f6" } },
   })
   await setup.ready
-  await setup.waitForFrame((frame) => frame.includes("commands"))
+  await setup.waitForFrame((frame) => frame.includes("Ask anything"))
 
   setup.mockInput.pressKey("F6")
   const settings = await setup.waitForFrame((frame) => frame.includes("Settings"))
@@ -1369,7 +1369,7 @@ test("configured app binding opens settings", async () => {
 test("ctrl+c dismisses autocomplete and shell mode before exiting", async () => {
   await using setup = await createAppFixture()
   await setup.ready
-  await setup.waitForFrame((frame) => frame.includes("commands"))
+  await setup.waitForFrame((frame) => frame.includes("Ask anything"))
   await setup.mockInput.typeText("/theme")
   await setup.waitForFrame((frame) => frame.includes("Switch theme"))
 
@@ -1475,7 +1475,7 @@ test.skipIf(process.platform === "win32").each(["manual", "select"] as const)(
       )
 
       await ready.promise
-      await setup.waitForFrame((frame) => frame.includes("commands"))
+      await setup.waitForFrame((frame) => frame.includes("Ask anything"))
       await setup.mockInput.typeText("selection audit draft")
       setup.mockInput.pressKey("a", { ctrl: true, shift: true })
       expect(setup.renderer.getSelection()?.getSelectedText()).toBe("selection audit draft")
@@ -1626,7 +1626,7 @@ test.each([
     },
   })
   await setup.ready
-  await setup.waitForFrame((frame) => frame.includes("commands"))
+  await setup.waitForFrame((frame) => frame.includes("Ask anything"))
   if (!initial) {
     expect(setup.captureCharFrame()).not.toContain("Plugin failed")
     inventory = inventory.map((plugin) => (plugin.id === "broken" ? { ...plugin, state: failure } : plugin))

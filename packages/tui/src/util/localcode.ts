@@ -140,6 +140,8 @@ export async function refreshSupervisor() {
 
 /** A model file name as people say it: "gemma-4-12b-it-UD-Q5_K_XL" -> "Gemma 4 12B (Q5)". */
 export function modelName(id: string) {
+  // Already a readable name (catalog display names have spaces): leave it alone.
+  if (/\s/.test(id.trim())) return id
   const base = id.replace(/\.gguf$/i, "").split("/").pop() ?? id
   const quant = base.match(/[-_.](?:UD-)?I?Q(\d)(?:_[A-Z0-9]+)*$/i)
   const rest = quant ? base.slice(0, quant.index) : base
@@ -151,3 +153,7 @@ export function modelName(id: string) {
     .map((w) => (/^\d+(\.\d+)?[bm]$/i.test(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1)))
   return words.join(" ") + (quant ? ` (Q${quant[1]})` : "")
 }
+
+// The folder a /cd on the home screen is moving to, shown in the home header while it resolves.
+const [pendingHomeDirectory, setPendingHomeDirectory] = createSignal<string>()
+export { pendingHomeDirectory, setPendingHomeDirectory }

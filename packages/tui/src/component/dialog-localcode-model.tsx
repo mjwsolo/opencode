@@ -518,6 +518,8 @@ export function DialogLocalcodeQuant(props: { group: Group }) {
         clearInterval(timer)
         return
       }
+      // Home already says "Loading <model>…" under the logo, where the toast would cover it.
+      if (route.data.type === "home") return
       if ((line !== last || Date.now() - shown > 45_000) && Date.now() - started > 1500) {
         last = line
         shown = Date.now()

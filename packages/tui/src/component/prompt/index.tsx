@@ -2128,7 +2128,8 @@ export function Prompt(props: PromptProps) {
             or line spacing leaves the glyph short of the cell top (Terminal.app)
             drew a black seam between the input and this edge. */}
         <box height={1} backgroundColor={promptBg()} />
-        <box width="100%" flexDirection="row" justifyContent="space-between" gap={2}>
+        {/* localcode: a blank line between the input and the model / usage row */}
+        <box width="100%" flexDirection="row" justifyContent="space-between" gap={2} paddingTop={1}>
           <Slot path="prompt.footer" input={footerInput()}>
             <Slot path="prompt.footer.status" input={footerInput()}>
               <box

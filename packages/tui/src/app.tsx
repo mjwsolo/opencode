@@ -1532,7 +1532,8 @@ function App() {
         <Reconnecting managed={client.restart !== undefined} />
       </Show>
       <MigrationOverlay />
-      <Toast />
+      {/* localcode: on home the header (logo, model, folder) fills the first rows; a toast there covered it in narrow windows */}
+      <Toast top={route.data.type === "home" ? 6 : 1} />
     </box>
   )
 }

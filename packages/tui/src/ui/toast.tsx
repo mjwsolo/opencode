@@ -23,6 +23,7 @@ function ToastSurface(props: {
   pending?: number
   onHover?: (hovered: boolean) => void
   onActivate: () => void
+  top?: number
 }) {
   const theme = useTheme()
   const dimensions = useTerminalDimensions()
@@ -52,7 +53,7 @@ function ToastSurface(props: {
       position="absolute"
       // Above dialog overlays (3000): a failure reported while a dialog is open must stay visible.
       zIndex={4000}
-      top={1}
+      top={props.top ?? 1}
       right={2}
       maxWidth={Math.min(60, dimensions().width - 6)}
       justifyContent="center"
@@ -112,7 +113,8 @@ function ToastSurface(props: {
   )
 }
 
-export function Toast() {
+// localcode: `top` moves the toast below whatever the screen draws in its first rows (the home header).
+export function Toast(props: { top?: number }) {
   const toast = useToast()
 
   return (
@@ -123,6 +125,7 @@ export function Toast() {
           pending={toast.pending}
           onHover={(hovered) => (hovered ? toast.pause() : toast.resume())}
           onActivate={toast.activate}
+          top={props.top}
         />
       )}
     </Show>

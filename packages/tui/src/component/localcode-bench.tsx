@@ -22,7 +22,7 @@ import {
 } from "./localcode-bench-math"
 import { DialogHeader, DialogLayout, useDialog } from "../ui/dialog"
 import { useTheme } from "../context/theme"
-import { controlFetch, getJSON, postJSON } from "../util/localcode"
+import { controlFetch, getJSON, modelName, postJSON } from "../util/localcode"
 import { Keymap } from "../context/keymap"
 import type { DialogContext } from "../ui/dialog"
 
@@ -164,7 +164,7 @@ function BenchResult(props: { report: BenchReport; power?: string | null; compar
   const cell = (v: string, w: number) => v.padEnd(w)
   return (
     <DialogLayout
-      header={<DialogHeader title={`${props.report.model}`} />}
+      header={<DialogHeader title={modelName(props.report.model)} />}
       footer={{ actions: { primary: [{ title: "close", key: "enter", onTrigger: () => dialog.clear() }] } }}
       legacyFooter={<box />}
     >

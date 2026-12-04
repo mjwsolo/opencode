@@ -166,18 +166,20 @@ export function DialogLocalcodeModel() {
         titleView: (
           <span>
             {`${g.display_name}${g.recommended ? " ★" : ""}`.padEnd(dimensions().width >= 80 ? nameWidth() : 32)}
-            {dimensions().width >= 80 ? g.maker.padEnd(makerWidth()) : ""}
-            {(g.downloading
-              ? `⇣ ${pctLabel(g.pct)}`
-              : (g.loaded ?? g.current)
-                ? "Loaded"
-                : g.current
-                  ? "Selected"
-                  : g.installed_count
-                  ? `${g.installed_count} on disk`
-                  : "Download"
-            ).padEnd(dimensions().width >= 96 ? 12 : 0)}
-            {dimensions().width >= 96 && g.vision ? visionLabel(g) : ""}
+            <span style={{ fg: theme.text.muted }}>
+              {dimensions().width >= 80 ? g.maker.padEnd(makerWidth()) : ""}
+              {(g.downloading
+                ? `⇣ ${pctLabel(g.pct)}`
+                : (g.loaded ?? g.current)
+                  ? "Loaded"
+                  : g.current
+                    ? "Selected"
+                    : g.installed_count
+                      ? `${g.installed_count} on disk`
+                      : "Download"
+              ).padEnd(dimensions().width >= 96 ? 12 : 0)}
+              {dimensions().width >= 96 && g.vision ? visionLabel(g) : ""}
+            </span>
           </span>
         ),
         category: "Models",

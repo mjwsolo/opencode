@@ -43,6 +43,10 @@ export function Dialog(
   const dimensions = useTerminalDimensions()
   const theme = useTheme().surface("dialog")
   const renderer = useRenderer()
+  const newDesigns = useNewDesigns()
+  // The classic design draws a thin rounded outline around the panel when the terminal has room
+  // for it; its two columns are added to the width so the content keeps the room it had.
+  const outlined = () => !newDesigns() && dimensions().width >= dialogWidth(props.size ?? "medium") + 4
 
   let dismiss = false
   return (
@@ -77,7 +81,11 @@ export function Dialog(
             dismiss = false
             e.stopPropagation()
           }}
-          width={dialogWidth(props.size ?? "medium")}
+          // No sides rather than `false`: setting a box's border style or colour turns `false` back on.
+          border={outlined() ? true : []}
+          borderStyle="rounded"
+          borderColor={theme.border.base}
+          width={dialogWidth(props.size ?? "medium") + (outlined() ? 2 : 0)}
           maxWidth={dimensions().width - 2}
           backgroundColor={theme.background.base}
           paddingTop={1}

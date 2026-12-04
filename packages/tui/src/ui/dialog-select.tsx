@@ -876,7 +876,7 @@ function DialogSelectCategory(props: { title: string; first: boolean }) {
   const newDesigns = useNewDesigns()
   return (
     <box paddingTop={props.first ? 0 : 1} paddingLeft={DIALOG_LIST_INSET - (newDesigns() ? 0 : 1)}>
-      <text fg={newDesigns() ? theme.text.muted : theme.hue.accent[200]} attributes={TextAttributes.BOLD}>
+      <text fg={theme.text.muted} attributes={newDesigns() ? TextAttributes.BOLD : undefined}>
         {props.title}
       </text>
     </box>
@@ -901,14 +901,19 @@ function DialogSelectRow(props: {
 }) {
   const theme = useTheme().surface("dialog")
   const newDesigns = useNewDesigns()
+  // The classic design marks the selected row with a ❯ pointer and coloured text, not a filled bar.
+  // A row that brings its own highlight colour (activeBackground) keeps the filled bar.
+  const pointer = () => !newDesigns() && props.active && !props.activeBackground
+  const marked = () => props.current || pointer()
   const text = createMemo(() => {
+    if (pointer()) return props.activeColor ?? theme.text.formfield.focused
     if (props.active) return props.activeColor ?? theme.text.action.primary.focused
     if (props.current && !newDesigns()) return theme.text.formfield.selected
     return theme.text.base
   })
   // Secondary text (description and footer).
   const secondary = () => {
-    if (!newDesigns()) return props.active ? text() : theme.text.muted
+    if (!newDesigns()) return theme.text.muted
     return props.active ? theme.text.action.secondary.focused : theme.text.muted
   }
 
@@ -918,21 +923,23 @@ function DialogSelectRow(props: {
     <box
       flexDirection="row"
       flexGrow={newDesigns() ? 1 : undefined}
-      paddingLeft={props.current || props.gutter ? DIALOG_LIST_INSET - 3 : DIALOG_LIST_INSET - 1}
+      paddingLeft={marked() || props.gutter ? DIALOG_LIST_INSET - 3 : DIALOG_LIST_INSET - 1}
       paddingRight={DIALOG_LIST_INSET - (newDesigns() ? 0 : 1)}
       gap={1}
       backgroundColor={
-        props.active ? (props.activeBackground ?? theme.background.action.primary.focused) : RGBA.fromInts(0, 0, 0, 0)
+        props.active && (newDesigns() || props.activeBackground)
+          ? (props.activeBackground ?? theme.background.action.primary.focused)
+          : RGBA.fromInts(0, 0, 0, 0)
       }
     >
-      <Show when={!props.current && props.margin}>
+      <Show when={!marked() && props.margin}>
         <box position="absolute" left={DIALOG_LIST_INSET - 3} flexShrink={0}>
           {props.margin}
         </box>
       </Show>
-      <Show when={props.current && !props.gutter}>
+      <Show when={marked() && !props.gutter}>
         <text flexShrink={0} fg={newDesigns() ? theme.text.formfield.selected : text()}>
-          {newDesigns() ? "▪" : "●"}
+          {newDesigns() ? "▪" : props.current ? "●" : "❯"}
         </text>
       </Show>
       <Show when={props.gutter}>
@@ -941,7 +948,7 @@ function DialogSelectRow(props: {
       <text
         flexGrow={1}
         fg={text()}
-        attributes={props.active && !newDesigns() ? TextAttributes.BOLD : undefined}
+        attributes={props.active && !newDesigns() && !pointer() ? TextAttributes.BOLD : undefined}
         overflow="hidden"
         wrapMode="none"
       >

@@ -91,7 +91,8 @@ for (const width of [40, 100]) {
       const message = lines.find((line) => line.includes("Plugin failed to load"))
       const reference = lines.find((line) => line.includes("Reference:"))
       expect(message?.indexOf("Plugin")).toBe(reference?.indexOf("Reference:"))
-      expect(lines.filter((line) => line.trim()).length).toBeLessThanOrEqual(6)
+      // The dialog's outline is not content.
+      expect(lines.filter((line) => line.replace(/[\u2500-\u257f]/g, "").trim()).length).toBeLessThanOrEqual(6)
 
       app.mockInput.pressKey("c")
       await app.waitFor(() => copied.length === 1)

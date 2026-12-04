@@ -493,7 +493,7 @@ test("leaves a blank row between the OAuth title and its instructions under new 
   const lines = frame.split("\n")
   const title = lines.findIndex((line) => line.includes("opensend") && line.includes("esc"))
 
-  expect(lines[title + 1]?.trim()).toBe("")
+  expect(lines[title + 1]?.replaceAll("\u2502", "").trim()).toBe("")
   expect(lines[title + 2]).toContain("Authorize opensend in your browser.")
 })
 
@@ -503,7 +503,7 @@ test("keeps the OAuth paste prompt layout without new designs", async () => {
   const lines = frame.split("\n")
   const title = lines.findIndex((line) => line.includes("opensend") && line.includes("esc"))
 
-  expect(lines[title + 1]?.trim()).toBe("")
+  expect(lines[title + 1]?.replaceAll("\u2502", "").trim()).toBe("")
   expect(lines[title + 2]).toContain("Authorize opensend in your browser.")
   expect(frame.split("Authorize opensend in your browser.").length).toBe(2)
 })

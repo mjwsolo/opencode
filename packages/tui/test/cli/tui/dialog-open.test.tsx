@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { expect, test } from "bun:test"
 import { once } from "node:events"
-import { CliRenderEvents, TextAttributes } from "@opentui/core"
+import { CliRenderEvents } from "@opentui/core"
 import path from "path"
 import { testRender } from "@opentui/solid"
 import { createSignal, onMount } from "solid-js"
@@ -553,12 +553,12 @@ test.each([false, true])("keeps a filtered selection visible after refresh with 
       ])
     return undefined
   })
+  // The selected row carries the ❯ pointer.
   const selectedTitle = () =>
     fixture.app
-      .captureSpans()
-      .lines.flatMap((line) => line.spans)
-      .filter((span) => span.attributes & TextAttributes.BOLD)
-      .map((span) => span.text)
+      .captureCharFrame()
+      .split("\n")
+      .filter((line) => line.includes("\u276f"))
       .join("")
   try {
     await fixture.app.waitForFrame((frame) => frame.includes("Second shared project") && frame.includes("Refreshing"))

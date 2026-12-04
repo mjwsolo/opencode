@@ -148,10 +148,9 @@
     },
     "@dialog": {
       "background": {
-        "base": "$background.raised.base",
         "action": {
           "primary": {
-            "$hovered": "$background.raised.high"
+            "$hovered": "$background.raised.base"
           }
         }
       }

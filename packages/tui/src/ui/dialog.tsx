@@ -76,7 +76,9 @@ export function Dialog(
         paddingTop={props.centered ? 0 : dimensions().height / 4}
         left={0}
         top={0}
-        backgroundColor={RGBA.fromInts(0, 0, 0, 150)}
+        // With the outline the screen behind is not dimmed: the panel is the terminal's own colour, and a
+        // dimmed backdrop showed the panel colour spilling half a cell past the outline's line.
+        backgroundColor={RGBA.fromInts(0, 0, 0, outlined() ? 0 : 150)}
       >
         <box
           onMouseUp={(e: { stopPropagation(): void }) => {

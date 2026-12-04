@@ -94,10 +94,13 @@ export function Dialog(
           borderColor={theme.border.base}
           width={dialogWidth(props.size ?? "medium")}
           maxWidth={dimensions().width - 2}
-          backgroundColor={theme.background.base}
-          paddingTop={outlined() ? 0 : 1}
+          // The outline's cells stay transparent: a border glyph is a line through the middle of its cell,
+          // so a filled cell showed the panel colour half a cell past the line over a lighter surface.
+          backgroundColor={outlined() ? RGBA.fromInts(0, 0, 0, 0) : theme.background.base}
         >
-          <OutlinedContext.Provider value={outlined}>{props.children}</OutlinedContext.Provider>
+          <box backgroundColor={theme.background.base} paddingTop={outlined() ? 0 : 1}>
+            <OutlinedContext.Provider value={outlined}>{props.children}</OutlinedContext.Provider>
+          </box>
         </box>
       </box>
     </ThemeContextProvider>

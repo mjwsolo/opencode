@@ -47,15 +47,19 @@ type Group = {
   installed_count?: number
   downloading?: boolean
   pct?: number | null
-  vision?: "none" | "ready" | "download"
+  vision?: "none" | "ready" | "download" | "included"
   vision_size_gb?: number
 }
 
-/** Picker column: whether the model reads images, and whether its vision file still needs downloading. */
+/**
+ * Picker tag: whether the model reads images. "included" is a model not downloaded yet, whose vision
+ * file comes with it; "download" is one on disk whose vision file is added with /vision. A text-only
+ * model gets no tag: reading text is what every model does.
+ */
 export function visionLabel(g: { vision?: string; vision_size_gb?: number }) {
-  if (g.vision === "ready") return "Images"
-  if (g.vision === "download") return `Images +${(g.vision_size_gb ?? 0).toFixed(1)} GB`
-  return "Text only"
+  if (g.vision === "ready" || g.vision === "included") return "images"
+  if (g.vision === "download") return `images +${(g.vision_size_gb ?? 0).toFixed(1)} GB`
+  return ""
 }
 type Quant = {
   filename: string
@@ -152,37 +156,31 @@ export function DialogLocalcodeModel() {
   // refetches every second during a download and snapped the cursor back each time.
   const currentGroup = createMemo(() => (catalog()?.groups ?? []).find((g) => g.current)?.key)
 
-  // The maker column fits the longest maker name ("Thinking Machines" overran a fixed 12).
-  const makerWidth = () => Math.max(12, ...(catalog()?.groups ?? []).map((g) => g.maker.length)) + 2
-  // The name column fits the longest name (+ " ★") so the vision column is not cut off.
+  // The name column fits the longest name (+ " ★") so the tags line up.
   const nameWidth = () => Math.max(24, ...(catalog()?.groups ?? []).map((g) => g.display_name.length + 2)) + 2
+  const onDisk = (g: Group) => !!(g.installed_count || g.current)
+  // What is true of the model right now: loaded, downloading, or picked but not loaded yet.
+  // Whether it is on disk is said by its section, not per row.
+  const state = (g: Group) =>
+    g.downloading ? `⇣ ${pctLabel(g.pct)}` : (g.loaded ?? g.current) ? "loaded" : g.current ? "selected" : ""
 
   const options = () => [
     ...[...(catalog()?.groups ?? [])]
-      .sort((a, b) => Number(!!(b.installed_count || b.current)) - Number(!!(a.installed_count || a.current)))
+      .sort((a, b) => Number(onDisk(b)) - Number(onDisk(a)))
       .map((g) => ({
         value: g.key,
         title: `${g.display_name}${g.recommended ? " ★" : ""}`,
+        searchText: g.maker,
         titleView: (
           <span>
             {`${g.display_name}${g.recommended ? " ★" : ""}`.padEnd(dimensions().width >= 80 ? nameWidth() : 32)}
-            <span style={{ fg: theme.text.muted }}>
-              {dimensions().width >= 80 ? g.maker.padEnd(makerWidth()) : ""}
-              {(g.downloading
-                ? `⇣ ${pctLabel(g.pct)}`
-                : (g.loaded ?? g.current)
-                  ? "Loaded"
-                  : g.current
-                    ? "Selected"
-                    : g.installed_count
-                      ? `${g.installed_count} on disk`
-                      : "Download"
-              ).padEnd(dimensions().width >= 96 ? 12 : 0)}
-              {dimensions().width >= 96 && g.vision ? visionLabel(g) : ""}
+            <span style={{ fg: theme.text.muted }}>{visionLabel(g).padEnd(dimensions().width >= 80 ? 18 : 0)}</span>
+            <span style={{ fg: g.downloading || g.loaded || g.current ? theme.hue.interactive[200] : theme.text.muted }}>
+              {state(g)}
             </span>
           </span>
         ),
-        category: "Models",
+        category: onDisk(g) ? "On this Mac" : "Available to download",
         onSelect: () => {
           escapeStepsBack = true
           dialog.replace(
@@ -228,9 +226,9 @@ export function DialogLocalcodeModel() {
       <DialogSelect<string>
         title={catalog.loading ? "Select a model · loading…" : "Select a model"}
         placeholder="Search models…"
-        footer={<text fg={theme.text.muted}>★ Recommended for your {catalog()?.ram_gb ?? "?"} GB Mac</text>}
+        footer={<text fg={theme.text.muted}>★ best fit for your {catalog()?.ram_gb ?? "?"} GB Mac</text>}
         options={options()}
-        footerHints={[{ title: "enter", label: "choose quant" }]}
+        footerHints={[{ title: "enter", label: "choose size" }]}
         current={currentGroup()}
       />
     </Show>

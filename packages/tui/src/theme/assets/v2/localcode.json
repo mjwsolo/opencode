@@ -148,6 +148,7 @@
     },
     "@dialog": {
       "background": {
+        "base": "$hue.neutral.800",
         "action": {
           "primary": {
             "$hovered": "$background.raised.base"

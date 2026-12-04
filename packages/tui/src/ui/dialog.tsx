@@ -27,6 +27,12 @@ export const DIALOG_INSET = 3
 // List rows reserve a 1-cell gutter for the ▌ bar / ● marker.
 export const DIALOG_LIST_INSET = DIALOG_INSET + 1
 
+/** True while the panel draws its rounded outline; the outline stands in for the blank edge rows. */
+const OutlinedContext = createContext<() => boolean>(() => false)
+export function useDialogOutlined() {
+  return useContext(OutlinedContext)
+}
+
 // LocalCode: every command screen is the same width (88 columns, less on a narrow terminal), so /mcps, /skills,
 // /models, Settings and the rest line up. Only file and diff views ask for the wider "xlarge".
 export function dialogWidth(size: DialogSize) {
@@ -45,9 +51,8 @@ export function Dialog(
   const theme = useTheme().surface("dialog")
   const renderer = useRenderer()
   const newDesigns = useNewDesigns()
-  // The classic design draws a thin rounded outline around the panel when the terminal has room
-  // for it; its two columns are added to the width so the content keeps the room it had.
-  const outlined = () => !newDesigns() && dimensions().width >= dialogWidth(props.size ?? "medium") + 4
+  // The classic design draws a thin rounded outline around the panel when the terminal has room for it.
+  const outlined = () => !newDesigns() && dimensions().width >= dialogWidth(props.size ?? "medium") + 2
 
   let dismiss = false
   // localcode: a dialog starts a quarter of the way down, but a tall one (the /bench result) moves up
@@ -90,15 +95,15 @@ export function Dialog(
           border={outlined() ? true : []}
           borderStyle="rounded"
           borderColor={theme.border.base}
-          width={dialogWidth(props.size ?? "medium") + (outlined() ? 2 : 0)}
+          width={dialogWidth(props.size ?? "medium")}
           maxWidth={dimensions().width - 2}
           backgroundColor={theme.background.base}
-          paddingTop={1}
+          paddingTop={outlined() ? 0 : 1}
           onSizeChange={function () {
             setContentHeight(this.height)
           }}
         >
-          {props.children}
+          <OutlinedContext.Provider value={outlined}>{props.children}</OutlinedContext.Provider>
         </box>
       </box>
     </ThemeContextProvider>
@@ -198,9 +203,10 @@ export function DialogLayout(
 ) {
   const inset = () => props.inset ?? DIALOG_INSET
   const newDesigns = useNewDesigns()
+  const outlined = useDialogOutlined()
   const footerGap = () => (newDesigns() && props.footer && props.buttons === undefined ? (props.footerGap ?? 1) : 1)
   return (
-    <box id={props.id} paddingLeft={inset()} paddingRight={inset()} paddingBottom={1} gap={1}>
+    <box id={props.id} paddingLeft={inset()} paddingRight={inset()} paddingBottom={outlined() ? 0 : 1} gap={1}>
       {props.header}
       <box paddingBottom={Math.max(0, footerGap() - 1)} marginBottom={Math.min(0, footerGap() - 1)}>
         {props.children}

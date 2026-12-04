@@ -16,6 +16,7 @@ import {
   DialogLayout,
   dialogWidth,
   useDialog,
+  useDialogOutlined,
   type DialogContext,
 } from "./dialog"
 import { Locale } from "../util/locale"
@@ -149,6 +150,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
   const config = useConfig().data
   const cursorStyle = useCursorStyle()
   const newDesigns = useNewDesigns()
+  const outlined = useDialogOutlined()
   const scrollAcceleration = createMemo(() => getScrollAcceleration(config))
   const renderer = useRenderer()
 
@@ -706,7 +708,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
                   onClose={props.onCancel}
                 />
                 <Show when={props.renderFilter !== false}>
-                  <box paddingTop={1}>{searchInput()}</box>
+                  <box paddingTop={outlined() ? 0 : 1}>{searchInput()}</box>
                 </Show>
               </>
             }

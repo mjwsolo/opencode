@@ -541,18 +541,16 @@ export function DialogLocalcodeQuant(props: { group: Group }) {
         title={quants.loading ? `${props.group.display_name} · loading…` : props.group.display_name}
         placeholder="Search versions…"
         onMove={(option) => setSelected(option.value)}
+        categoryLabel={(category) => `${category.padEnd(nameWidth())}${"Size".padEnd(10)}${showHeadroom() ? "Free RAM" : ""}`}
         onFilter={() => setSelected(undefined)}
         footer={
           <box gap={1}>
-            <text fg={theme.text.muted}>★ recommended · max = largest that fits</text>
+            <text fg={theme.text.muted}>
+              ★ recommended · max = largest that fits{props.group.vision && props.group.vision !== "none" ? " · sizes include image support" : ""}
+            </text>
             <Show when={quants()?.listing}>
               <text fg={theme.text.muted}>Checking downloads…</text>
             </Show>
-            <text fg={theme.text.muted}>
-              {"".padEnd(nameWidth())}
-              {"Size".padEnd(10)}
-              {showHeadroom() ? "Free" : ""}
-            </text>
           </box>
         }
         options={options()}

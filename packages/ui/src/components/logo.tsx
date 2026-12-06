@@ -1,21 +1,22 @@
 import { type ComponentProps } from "solid-js"
 
-// LocalCode: the house mark (docs/assets/brand/house-mark.svg) and the lowercase wordmark, in place of OpenCode's.
+// LocalCode: the filled blue house mark (docs/src/assets/brand/house-mark.svg) and the lowercase wordmark, in place of OpenCode's.
 export const Mark = (props: { class?: string }) => {
   return (
     <svg
       data-component="logo-mark"
       classList={{ [props.class ?? ""]: !!props.class }}
-      viewBox="2 2 28 28"
+      viewBox="1.5 1.5 29 29"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       style={{ color: "var(--icon-strong-base)" }}
     >
-      <g fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="square" stroke-linejoin="miter">
-        <path d="M4 27V13L16 5L28 13V27Z" />
-        <path d="M11 17.5L13.5 20L11 22.5" />
+      <g stroke-width="2.5" stroke-linecap="square" stroke-linejoin="miter">
+        <path d="M4 27V13L16 5L28 13V27Z" fill="#5B86FF" stroke="#5B86FF" />
+        <path d="M2.75 12.33L16 3.5L29.25 12.33V15.34L16 6.5L2.75 15.34Z" fill="#96B2FF" stroke="none" />
+        <path d="M11 17.5L13.5 20L11 22.5" fill="none" stroke="#0B0E11" />
       </g>
-      <rect x="17" y="17.5" width="5" height="5" fill="#5F87FF" />
+      <rect x="17" y="17.5" width="5" height="5" fill="#0B0E11" />
     </svg>
   )
 }
@@ -26,16 +27,17 @@ export const Splash = (props: Pick<ComponentProps<"svg">, "ref" | "class">) => {
       ref={props.ref}
       data-component="logo-splash"
       classList={{ [props.class ?? ""]: !!props.class }}
-      viewBox="2 2 28 28"
+      viewBox="1.5 1.5 29 29"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       style={{ color: "var(--icon-strong-base)" }}
     >
-      <g fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="square" stroke-linejoin="miter">
-        <path d="M4 27V13L16 5L28 13V27Z" />
-        <path d="M11 17.5L13.5 20L11 22.5" />
+      <g stroke-width="2.5" stroke-linecap="square" stroke-linejoin="miter">
+        <path d="M4 27V13L16 5L28 13V27Z" fill="#5B86FF" stroke="#5B86FF" />
+        <path d="M2.75 12.33L16 3.5L29.25 12.33V15.34L16 6.5L2.75 15.34Z" fill="#96B2FF" stroke="none" />
+        <path d="M11 17.5L13.5 20L11 22.5" fill="none" stroke="#0B0E11" />
       </g>
-      <rect x="17" y="17.5" width="5" height="5" fill="#5F87FF" />
+      <rect x="17" y="17.5" width="5" height="5" fill="#0B0E11" />
     </svg>
   )
 }
@@ -50,11 +52,12 @@ export const Logo = (props: { class?: string }) => {
       style={{ color: "var(--icon-strong-base)" }}
     >
       <g transform="translate(0 0) scale(1.3)">
-      <g fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="square" stroke-linejoin="miter">
-        <path d="M4 27V13L16 5L28 13V27Z" />
-        <path d="M11 17.5L13.5 20L11 22.5" />
+      <g stroke-width="2.5" stroke-linecap="square" stroke-linejoin="miter">
+        <path d="M4 27V13L16 5L28 13V27Z" fill="#5B86FF" stroke="#5B86FF" />
+        <path d="M2.75 12.33L16 3.5L29.25 12.33V15.34L16 6.5L2.75 15.34Z" fill="#96B2FF" stroke="none" />
+        <path d="M11 17.5L13.5 20L11 22.5" fill="none" stroke="#0B0E11" />
       </g>
-      <rect x="17" y="17.5" width="5" height="5" fill="#5F87FF" />
+      <rect x="17" y="17.5" width="5" height="5" fill="#0B0E11" />
       </g>
       <text
         x="48"

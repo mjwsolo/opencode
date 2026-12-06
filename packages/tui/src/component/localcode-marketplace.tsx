@@ -38,7 +38,7 @@ export function marketState(e: Pick<MarketEntry, "installed" | "runtime_ok" | "r
 export function DialogMarketplace() {
   const dialog = useDialog()
   const toast = useToast()
-  const [data, { refetch }] = createResource(() => getJSON<{ entries: MarketEntry[] }>("/marketplace"))
+  const [data] = createResource(() => getJSON<{ entries: MarketEntry[] }>("/marketplace"))
 
   async function install(e: MarketEntry, values: Record<string, string> = {}) {
     try {

@@ -785,6 +785,7 @@
         "solid-js": "catalog:",
         "string-width": "catalog:",
         "strip-ansi": "7.1.2",
+        "uqr": "0.1.3",
       },
       "devDependencies": {
         "@tsconfig/bun": "catalog:",

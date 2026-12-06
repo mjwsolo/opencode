@@ -8,7 +8,6 @@ import {
   measureEditText,
   stripAnsiSequences,
   type KeyEvent,
-  TextAttributes,
 } from "@opentui/core"
 import { createEffect, createMemo, onMount, createSignal, onCleanup, on, Show, Switch, Match, For } from "solid-js"
 import path from "path"

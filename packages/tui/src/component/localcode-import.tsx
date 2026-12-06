@@ -24,8 +24,9 @@ const BRAND: Record<string, string> = { claude: "#D97757", codex: "#10A37F", cur
 type Detect = { items: ImportItem[]; notes: string[] }
 type Applied = { servers: string[]; skills: string[]; backup: string | null }
 
-export function DialogImport(props: { kind: "mcp" | "skill" }) {
-  const servers = props.kind === "mcp"
+// No kind (the /import command): MCP servers and skills together.
+export function DialogImport(props: { kind?: "mcp" | "skill" }) {
+  const servers = props.kind !== "skill"
   const dialog = useDialog()
   const toast = useToast()
   const theme = useTheme().surface("dialog")
@@ -39,7 +40,7 @@ export function DialogImport(props: { kind: "mcp" | "skill" }) {
 
   getJSON<Detect>("/import/detect")
     .then((d) => {
-      setItems(d.items.filter((i) => i.kind === props.kind))
+      setItems(d.items.filter((i) => !props.kind || i.kind === props.kind))
       setNotes(d.notes)
     })
     .catch((e) => setError(e instanceof Error ? e.message : String(e)))
@@ -162,7 +163,7 @@ export function DialogImport(props: { kind: "mcp" | "skill" }) {
 
   return (
     <DialogLayout
-      header={<DialogHeader title={confirming() ? "Import these?" : servers ? "Import MCP servers" : "Import skills"} />}
+      header={<DialogHeader title={confirming() ? "Import these?" : props.kind === "mcp" ? "Import MCP servers" : props.kind === "skill" ? "Import skills" : "Import MCP servers and skills"} />}
       footer={{
         actions: {
           primary: confirming()
@@ -196,7 +197,7 @@ export function DialogImport(props: { kind: "mcp" | "skill" }) {
           >
             <Show when={flat().length} fallback={
                 <text fg={theme.text.muted}>
-                  No {servers ? "MCP servers" : "skills"} found in Claude Code, Codex or Cursor.
+                  No {props.kind === "mcp" ? "MCP servers" : props.kind === "skill" ? "skills" : "MCP servers or skills"} found in Claude Code, Codex or Cursor.
                 </text>
               }>
               <scrollbox

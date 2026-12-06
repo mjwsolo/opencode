@@ -45,6 +45,10 @@ export function Dialog(
   const renderer = useRenderer()
 
   let dismiss = false
+  // localcode: a dialog starts a quarter of the way down, but a tall one (the /bench result) moves up
+  // until it fits, so its bottom rows are never cut off by the window.
+  const [contentHeight, setContentHeight] = createSignal(0)
+  const top = () => Math.max(0, Math.min(Math.floor(dimensions().height / 4), dimensions().height - contentHeight() - 1))
   return (
     <ThemeContextProvider context="dialog">
       <box
@@ -64,7 +68,7 @@ export function Dialog(
         justifyContent={props.centered ? "center" : undefined}
         position="absolute"
         zIndex={3000}
-        paddingTop={props.centered ? 0 : dimensions().height / 4}
+        paddingTop={props.centered ? 0 : top()}
         left={0}
         top={0}
         backgroundColor={RGBA.fromInts(0, 0, 0, 150)}
@@ -81,6 +85,9 @@ export function Dialog(
           maxWidth={dimensions().width - 2}
           backgroundColor={theme.background.base}
           paddingTop={1}
+          onSizeChange={function () {
+            setContentHeight(this.height)
+          }}
         >
           {props.children}
         </box>

@@ -34,6 +34,7 @@ type Size = {
 }
 export type BenchReport = {
   model: string
+  label?: string
   status: string
   reason: string
   context: number
@@ -45,6 +46,8 @@ export type BenchReport = {
 }
 type BenchStatus = {
   state: string
+  /** The loaded model's /models name. */
+  label?: string
   progress?: string
   report?: BenchReport
   error?: string
@@ -75,7 +78,6 @@ export function benchRows(report: BenchReport) {
 export function benchCharts(report: BenchReport, compare: CompareRow[]) {
   const s1k = report.sizes["1024"]
   const others = compare.filter((r) => r.relation !== "previous run").slice(0, 3)
-  const label = (name: string) => name.replace(/-GGUF$/i, "")
   if (!others.length) {
     const rows = benchRows(report)
     if (rows.length < 2) return []
@@ -84,10 +86,10 @@ export function benchCharts(report: BenchReport, compare: CompareRow[]) {
       { title: "Prompt tok/s", lines: chartLines(Object.entries(report.sizes).map(([k, v]) => ({ label: `${Math.round(Number(k) / 1024)}K prompt`, value: v.prefill_tps, current: true })), 24, 0) },
     ]
   }
-  const me = { label: `${label(report.model)} (now)`, current: true }
+  const me = { label: `${report.label ?? report.model} (now)`, current: true }
   return [
-    { title: "Generation tok/s (1K prompt)", lines: chartLines([{ ...me, value: s1k?.gen_tps }, ...others.map((r) => ({ label: label(r.model), value: r.gen_1k }))]) },
-    { title: "Prompt tok/s (1K prompt)", lines: chartLines([{ ...me, value: s1k?.prefill_tps }, ...others.map((r) => ({ label: label(r.model), value: r.prefill_1k }))], 24, 0) },
+    { title: "Generation tok/s (1K prompt)", lines: chartLines([{ ...me, value: s1k?.gen_tps }, ...others.map((r) => ({ label: r.label ?? r.model, value: r.gen_1k }))]) },
+    { title: "Prompt tok/s (1K prompt)", lines: chartLines([{ ...me, value: s1k?.prefill_tps }, ...others.map((r) => ({ label: r.label ?? r.model, value: r.prefill_1k }))], 24, 0) },
   ]
 }
 
@@ -135,10 +137,11 @@ function BenchRunning(props: { model: string; onEnd: (s: Running) => void; ended
   const total = () => st().total ?? 0
   return (
     <DialogLayout
-      header={<DialogHeader title={`Benchmarking ${props.model}`} closeLabel="esc: cancel" />}
+      header={<DialogHeader title="Benchmark" closeLabel="esc: cancel" />}
       footer={{ actions: { secondary: [] } }}
       legacyFooter={<box />}
     >
+      <text fg={theme.text.muted}>{props.model}</text>
       <text fg={theme.text.base}>
         {progressBar(step(), total())} {stepLine(step(), total())}
       </text>
@@ -164,10 +167,11 @@ function BenchResult(props: { report: BenchReport; power?: string | null; compar
   const cell = (v: string, w: number) => v.padEnd(w)
   return (
     <DialogLayout
-      header={<DialogHeader title={`${props.report.model}`} />}
+      header={<DialogHeader title="Benchmark" />}
       footer={{ actions: { primary: [{ title: "close", key: "enter", onTrigger: () => dialog.clear() }] } }}
       legacyFooter={<box />}
     >
+      <text fg={theme.text.base}>{props.report.label ?? props.report.model}</text>
       <text fg={theme.text.muted}>{head.map((h) => cell(h, 14)).join("")}</text>
       <For each={rows()}>
         {(r) => (
@@ -330,10 +334,10 @@ async function startBench(dialog: DialogContext, toast: Toast, model: string) {
 }
 
 export async function runBench(dialog: DialogContext, toast: Toast, model?: string) {
-  const name = model ?? "model"
   const st = await controlFetch("/bench", { signal: AbortSignal.timeout(5000) })
     .then((r) => r.json() as Promise<BenchStatus>)
     .catch(() => undefined)
+  const name = st?.label ?? model ?? "model"
   // Only one at a time: with a run in progress, show its progress instead of starting another.
   if (st?.state === "running") return watch(dialog, toast, name)
   const history = await getJSON<{ runs: HistoryRun[] }>("/bench/history").catch(() => ({ runs: [] as HistoryRun[] }))

@@ -37,6 +37,8 @@ export type HistoryRun = {
   date: string
   version: string
   model: string
+  /** The /models name ("Qwen 4 35B-A3B (Q4)"); older supervisors send none. */
+  label?: string
   display: string
   quant: string
   machine: string
@@ -56,7 +58,8 @@ const n = (v: number | null | undefined, d: number) => (v == null ? "-" : v.toFi
 
 /** One short line per saved run: "vs Qwen-Q4 (previous): gen +10%, prompt -3%  (LocalCode 0.5.41)". */
 export function compareLine(r: CompareRow) {
-  const label = r.relation === "previous run" ? `${r.model} (previous)` : r.model
+  const name = r.label ?? r.model
+  const label = r.relation === "previous run" ? `${name} (previous)` : name
   const parts = (
     [
       ["gen", r.delta.gen_pct],
@@ -73,7 +76,7 @@ export function compareLine(r: CompareRow) {
 export function historyLine(r: HistoryRun) {
   const when = r.date.slice(0, 16).replace("T", " ")
   const flags = [r.throttled ? "[throttled]" : "", r.on_battery ? "[battery]" : ""].filter(Boolean).join(" ")
-  return `${when}${flags ? " " + flags : ""}  ${r.model}  gen ${n(r.gen_1k, 1)}/${n(r.gen_8k, 1)}  prompt ${n(r.prefill_1k, 0)}/${n(r.prefill_8k, 0)}  first ${n(r.ttft_s, 2)} s  ${r.peak_memory_mb ? (r.peak_memory_mb / 1024).toFixed(1) + " GB" : "-"}`
+  return `${when}${flags ? " " + flags : ""}  ${r.label ?? r.model}  gen ${n(r.gen_1k, 1)}/${n(r.gen_8k, 1)}  prompt ${n(r.prefill_1k, 0)}/${n(r.prefill_8k, 0)}  first ${n(r.ttft_s, 2)} s  ${r.peak_memory_mb ? (r.peak_memory_mb / 1024).toFixed(1) + " GB" : "-"}`
 }
 
 export function sortHistory(runs: HistoryRun[], by: "date" | "gen") {

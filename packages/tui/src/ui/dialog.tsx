@@ -49,10 +49,16 @@ export function Dialog(
 ) {
   const dimensions = useTerminalDimensions()
   const theme = useTheme().surface("dialog")
+  const app = useTheme()
   const renderer = useRenderer()
   const newDesigns = useNewDesigns()
   // The classic design draws a thin rounded outline around the panel when the terminal has room for it.
   const outlined = () => !newDesigns() && dimensions().width >= dialogWidth(props.size ?? "medium") + 2
+
+  // An outline is a line through the middle of its cells, so any fill unlike the screen behind the panel
+  // shows as a half-cell band beside the line. The outlined panel is filled with the app's own background
+  // (a theme's opaque background, or the terminal's colour, which the dialog surface already uses).
+  const fill = () => (outlined() && app.background.base.a > 0 ? app.background.base : theme.background.base)
 
   let dismiss = false
   // localcode: a dialog starts a quarter of the way down, but a tall one (the /bench result) moves up
@@ -106,7 +112,7 @@ export function Dialog(
             setContentHeight(this.height)
           }}
         >
-          <box backgroundColor={theme.background.base} paddingTop={outlined() ? 0 : 1}>
+          <box backgroundColor={fill()} paddingTop={outlined() ? 0 : 1}>
             <OutlinedContext.Provider value={outlined}>{props.children}</OutlinedContext.Provider>
           </box>
         </box>

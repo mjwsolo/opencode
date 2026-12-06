@@ -51,15 +51,11 @@ type Group = {
   vision_size_gb?: number
 }
 
-/**
- * Picker tag: whether the model reads images. "included" is a model not downloaded yet, whose vision
- * file comes with it; "download" is one on disk whose vision file is added with /vision. A text-only
- * model gets no tag: reading text is what every model does.
- */
+/** Picker column: what the model reads (text, or text and images), and what image support still costs to download. */
 export function visionLabel(g: { vision?: string; vision_size_gb?: number }) {
-  if (g.vision === "ready" || g.vision === "included") return "images"
-  if (g.vision === "download") return `images +${(g.vision_size_gb ?? 0).toFixed(1)} GB`
-  return ""
+  if (g.vision === "ready" || g.vision === "included") return "Text & Images"
+  if (g.vision === "download") return `Text & Images +${(g.vision_size_gb ?? 0).toFixed(1)} GB`
+  return "Text"
 }
 type Quant = {
   filename: string

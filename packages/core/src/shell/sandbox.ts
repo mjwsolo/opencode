@@ -1,6 +1,6 @@
 export * as ShellSandbox from "./sandbox.js"
 
-import { readFileSync, realpathSync } from "fs"
+import { lstatSync, readdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "fs"
 import { spawn } from "child_process"
 import os from "os"
 import path from "path"
@@ -55,6 +55,21 @@ const HOME_WRITE = [
   "Library/pnpm",
 ] as const
 
+// Under HOME, inside the folders above: installed programs and toolchains the user runs later outside the
+// sandbox (a `git` dropped into ~/.cargo/bin shadows the real one in their next terminal). Caches and
+// registries stay writable so builds still work; installing a tool asks to run outside the sandbox.
+const HOME_EXECUTABLE = [
+  ".cargo/bin",
+  ".cargo/env",
+  ".rustup/toolchains",
+  ".rustup/settings.toml",
+  "go/bin",
+  ".bun/bin",
+  ".local/share/uv/tools",
+  ".local/share/uv/python",
+  ".local/share/pnpm",
+  "Library/pnpm/global",
+] as const
 
 // Under HOME: credentials and keys. Never readable or writable inside the sandbox.
 const HOME_SECRET = [
@@ -80,6 +95,22 @@ const HOME_SECRET = [
   "Library/Application Support/Arc",
   "Library/Application Support/Microsoft Edge",
   ".config/localcode-agent/auth.json",
+  // Other tools' credentials: an agent command never needs them, and network is on by default.
+  ".codex/auth.json",
+  ".claude.json",
+  ".claude/.credentials.json",
+  ".pypirc",
+  ".cache/huggingface/token",
+  ".huggingface/token",
+  ".cargo/credentials",
+  ".cargo/credentials.toml",
+  ".gem/credentials",
+  ".vault-token",
+  ".pgpass",
+  ".config/hub",
+  ".config/op",
+  ".config/github-copilot",
+  ".terraform.d/credentials.tfrc.json",
 ] as const
 
 // Under HOME: LocalCode's own settings and the shell's startup files. Nothing a command runs may change them.
@@ -123,6 +154,7 @@ const within = (root: string, relative: string, target: string) => {
 export function fileProtection(target: string, project: string, home: string): "secret" | "protected" | undefined {
   if (HOME_SECRET.some((item) => within(home, item, target))) return "secret"
   if (HOME_PROTECTED.some((item) => within(home, item, target))) return "protected"
+  if (HOME_EXECUTABLE.some((item) => within(home, item, target))) return "protected"
   if (PROJECT_PROTECTED.some((item) => within(project, item, target))) return "protected"
   return undefined
 }
@@ -152,6 +184,9 @@ export function profile(network: boolean): string {
     '  (subpath "/private/tmp") (subpath "/private/var/folders")',
     '  (literal "/dev/null") (literal "/dev/tty") (literal "/dev/zero") (regex #"^/dev/tty[a-z0-9]*$") (regex #"^/dev/fd/")',
     `  ${under(HOME_WRITE)})`,
+    // Installed programs inside those caches: written here, they would run later outside the sandbox.
+    "(deny file-write*",
+    `  ${under(HOME_EXECUTABLE)})`,
     // Secrets last: a later rule wins over the allows above.
     "(deny file-read* file-write*",
     `  ${under(HOME_SECRET)})`,
@@ -161,9 +196,12 @@ export function profile(network: boolean): string {
     '  (literal "/private/var/run/docker.sock") (literal "/var/run/docker.sock")',
     `  ${under([".orbstack", ".colima", ".lima", "Library/Containers/com.docker.docker", ".local/share/containers"])})`,
     // Repository metadata inside the project: hooks run later outside the sandbox, so a hook written here would escape it.
-    // `.git/config` stays writable: git init, branch, remote and fetch all write it.
+    // `.git/config` stays writable: git init, branch, remote and fetch all write it. Keys in it that make git run a
+    // program (core.hooksPath, core.fsmonitor, aliases, filters...) are removed after the command: see `guardGitConfig`.
     "(deny file-write*",
     '  (subpath (string-append (param "PROJECT") "/.git/hooks"))',
+    '  (require-all (subpath (string-append (param "PROJECT") "/.git/modules")) (regex #"/hooks/[^/]+$") (require-not (regex #"[.]sample$")))',
+    '  (require-all (subpath (string-append (param "PROJECT") "/.git/worktrees")) (regex #"/hooks/[^/]+$") (require-not (regex #"[.]sample$")))',
     '  (subpath (string-append (param "PROJECT") "/.localcode-agent"))',
     '  (literal (string-append (param "PROJECT") "/localcode.json"))',
     '  (literal (string-append (param "PROJECT") "/localcode.jsonc"))',
@@ -194,23 +232,28 @@ export function profile(network: boolean): string {
           '(allow network-bind network-inbound (local ip "localhost:*"))',
           "(allow network* (remote unix-socket) (local unix-socket))",
         ]),
+    // After the network allows (a later rule wins). The SSH agent's socket: its keys would sign for the command even though ~/.ssh is unreadable.
+    '(deny network-outbound (remote unix-socket (path-regex #"^/private/tmp/com\\.apple\\.launchd\\.[^/]+/Listeners$")))',
     "",
   ].join("\n")
 }
 
 const SECRET_SUFFIX = /_(TOKEN|SECRET|KEY|PASSWORD)$/i
-const SECRET_NAME = /^(AWS_.*|GITHUB_TOKEN|GH_TOKEN|OPENAI_API_KEY|ANTHROPIC_API_KEY|HF_TOKEN)$/i
-// Variables LocalCode itself hands to tools (session id, its own server key) are never scrubbed.
-const OWN_NAME = /^(OPENCODE|LOCALCODE)_/i
+const SECRET_NAME = /^(AWS_.*|GITHUB_TOKEN|GH_TOKEN|OPENAI_API_KEY|ANTHROPIC_API_KEY|HF_TOKEN|SSH_AUTH_SOCK)$/i
 
-/** Whether an environment variable name looks like a credential. */
+/**
+ * Whether an environment variable name looks like a credential. LocalCode's own are included: its control token
+ * and model-server key would let a command drive the model service, which runs outside the sandbox. Its
+ * non-secret variables (session id, control URL) pass.
+ */
 export function isSecretName(name: string): boolean {
-  if (OWN_NAME.test(name)) return false
   return SECRET_SUFFIX.test(name) || SECRET_NAME.test(name)
 }
 
 /** The environment of a sandboxed command: `env` without credential-looking variables. */
-export function scrubEnv<T extends Readonly<Record<string, string | undefined>>>(env: T): Record<string, string | undefined> {
+export function scrubEnv<T extends Readonly<Record<string, string | undefined>>>(
+  env: T,
+): Record<string, string | undefined> {
   return Object.fromEntries(Object.entries(env).filter(([name]) => !isSecretName(name)))
 }
 
@@ -287,7 +330,12 @@ export function suspicious(exit: number | null | undefined, output: string): boo
   return exit !== undefined && exit !== null && exit !== 0 && DENIED_TEXT.test(output)
 }
 
-export type Denial = { readonly pid: number; readonly process: string; readonly operation: string; readonly target: string }
+export type Denial = {
+  readonly pid: number
+  readonly process: string
+  readonly operation: string
+  readonly target: string
+}
 
 // `2026-01-01 10:00:00.000 Df kernel[0:1] (Sandbox) Sandbox: cat(1234) deny(1) file-read-data /Users/x/.ssh/id`
 const LINE = /Sandbox: (.+?)\((\d+)\) deny\(\d+\) (\S+)(?: (.*))?$/
@@ -320,7 +368,8 @@ export function family(root: number, table: string): Set<number> {
   }
   const found = new Set<number>([root])
   const queue = [root]
-  while (queue.length > 0) for (const child of children.get(queue.pop()!) ?? []) if (!found.has(child)) (found.add(child), queue.push(child))
+  while (queue.length > 0)
+    for (const child of children.get(queue.pop()!) ?? []) if (!found.has(child)) (found.add(child), queue.push(child))
   return found
 }
 
@@ -356,5 +405,211 @@ export function describe(found: readonly Denial[]): string {
     "The sandbox blocked these operations:",
     ...found.slice(0, 20).map((item) => `- ${item.process}: ${item.operation}${item.target ? ` ${item.target}` : ""}`),
     ...(found.length > 20 ? [`- and ${found.length - 20} more`] : []),
+  ].join("\n")
+}
+
+// ---- Git settings that run a program --------------------------------------------------------------------------
+//
+// `.git/config` stays writable inside the sandbox (git init, remote add and branch tracking write it). A command could
+// still set a key that makes git run a program later, outside the sandbox: `core.hooksPath` pointing at a folder of
+// its own hooks, `core.fsmonitor`, a `!` alias, a filter driver. After each sandboxed command, keys like these that the
+// command added or changed are removed again; everything else it wrote is kept.
+
+const RISKY_KEY = new Set([
+  "core.hookspath",
+  "core.fsmonitor",
+  "core.sshcommand",
+  "core.pager",
+  "core.editor",
+  "core.askpass",
+  "core.gitproxy",
+  "core.alternaterefscommand",
+  "sequence.editor",
+  "gpg.program",
+  "diff.external",
+  "uploadpack.packobjectshook",
+  "include.path",
+  "credential.helper",
+  "web.browser",
+  "protocol.allow",
+  "interactive.difffilter",
+])
+// section -> keys under any subsection (`[filter "x"] clean = ...`); "*" is any key.
+const RISKY_SUBSECTION: Record<string, ReadonlySet<string> | "*"> = {
+  filter: new Set(["clean", "smudge", "process"]),
+  diff: new Set(["textconv", "command"]),
+  merge: new Set(["driver"]),
+  includeif: new Set(["path"]),
+  remote: new Set(["uploadpack", "receivepack", "vcs"]),
+  credential: new Set(["helper"]),
+  gpg: new Set(["program"]),
+  pager: "*",
+  browser: new Set(["cmd", "path"]),
+  difftool: new Set(["cmd", "path"]),
+  mergetool: new Set(["cmd", "path"]),
+  trailer: new Set(["command", "cmd"]),
+  protocol: new Set(["allow"]),
+}
+
+/** Whether a git config entry can make git run a program. `name` is `section[.subsection].key`. */
+export function riskyGitKey(section: string, subsection: string | undefined, key: string, value: string): boolean {
+  const s = section.toLowerCase()
+  const k = key.toLowerCase()
+  const shell = value.trim().replace(/^"/, "").startsWith("!")
+  if (s === "alias") return shell
+  if (s === "pager") return true
+  if (s === "submodule" && k === "update") return shell
+  if (subsection === undefined) return RISKY_KEY.has(`${s}.${k}`)
+  const keys = RISKY_SUBSECTION[s]
+  return keys === "*" || (keys !== undefined && keys.has(k))
+}
+
+type GitEntry = { readonly start: number; readonly end: number; readonly id: string; readonly inline: boolean }
+
+const HEADER = /^\s*\[\s*([A-Za-z0-9.-]+)(?:\s+"((?:[^"\\]|\\.)*)")?\s*\]/
+const ENTRY = /^\s*([A-Za-z][A-Za-z0-9-]*)\s*(?:=(.*))?$/
+
+/** The risky entries of a git config file: line ranges (continuations included) and a stable id. */
+export function riskyGitEntries(text: string): GitEntry[] {
+  const lines = text.split("\n")
+  const found: GitEntry[] = []
+  let section = ""
+  let subsection: string | undefined
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i]!
+    let inline = false
+    const header = HEADER.exec(line)
+    if (header) {
+      // `[core.x]` is the old spelling of `[core "x"]`.
+      const dot = header[1]!.indexOf(".")
+      section = dot >= 0 ? header[1]!.slice(0, dot) : header[1]!
+      subsection = header[2] ?? (dot >= 0 ? header[1]!.slice(dot + 1) : undefined)
+      // git also accepts an entry on the header's own line: `[core] hooksPath = x`.
+      line = line.slice(header[0].length)
+      if (!line.trim() || /^\s*[;#]/.test(line)) continue
+      inline = true
+    }
+    if (/^\s*([;#]|$)/.test(line)) continue
+    const entry = ENTRY.exec(line)
+    let end = i
+    let value = entry?.[2] ?? ""
+    // A value ending in an odd number of backslashes continues on the next line.
+    while (/(^|[^\\])(\\\\)*\\$/.test(lines[end]!) && end + 1 < lines.length) value += lines[++end]!
+    if (entry && section && riskyGitKey(section, subsection, entry[1]!, value)) {
+      found.push({
+        start: i,
+        end,
+        inline,
+        id: `${section.toLowerCase()}\u0000${subsection ?? ""}\u0000${entry[1]!.toLowerCase()}\u0000${value.trim()}`,
+      })
+    }
+    i = end
+  }
+  return found
+}
+
+/** The config files git reads for the repository in `project`: its own, worktrees' and submodules'. */
+export function gitConfigFiles(project: string): string[] {
+  const git = path.join(project, ".git")
+  const files: string[] = []
+  const add = (file: string) => {
+    try {
+      lstatSync(file)
+      files.push(file)
+    } catch {}
+  }
+  const walk = (dir: string, depth: number) => {
+    if (depth > 6) return
+    add(path.join(dir, "config"))
+    add(path.join(dir, "config.worktree"))
+    for (const nested of ["modules", "worktrees"]) {
+      let names: string[] = []
+      try {
+        if (lstatSync(path.join(dir, nested)).isDirectory()) names = readdirSync(path.join(dir, nested))
+      } catch {}
+      for (const name of names) {
+        const child = path.join(dir, nested, name)
+        try {
+          if (lstatSync(child).isDirectory()) walk(child, depth + 1)
+        } catch {}
+      }
+    }
+  }
+  try {
+    if (lstatSync(git).isDirectory()) walk(git, 0)
+  } catch {}
+  return files
+}
+
+/** What the git guard compares against: per file, its risky entries and whether it was a symlink. */
+export type GitBaseline = ReadonlyMap<string, { readonly ids: ReadonlySet<string>; readonly link: boolean }>
+
+const readConfig = (file: string) => {
+  try {
+    return readFileSync(file, "utf8")
+  } catch {
+    return undefined
+  }
+}
+
+/** The risky git settings in `project` before a command runs. */
+export function gitBaseline(project: string): GitBaseline {
+  const out = new Map<string, { ids: Set<string>; link: boolean }>()
+  for (const file of gitConfigFiles(project)) {
+    const text = readConfig(file)
+    out.set(file, {
+      ids: new Set(text === undefined ? [] : riskyGitEntries(text).map((entry) => entry.id)),
+      link: lstatSync(file).isSymbolicLink(),
+    })
+  }
+  return out
+}
+
+/**
+ * Removes risky git settings a sandboxed command added since `baseline`, and replaces a config file the command
+ * turned into a symlink with a plain copy. Returns what was removed, as `section.key = value` lines.
+ */
+export function guardGitConfig(project: string, baseline: GitBaseline): string[] {
+  const removed: string[] = []
+  for (const file of gitConfigFiles(project)) {
+    const before = baseline.get(file)
+    let link = false
+    try {
+      link = lstatSync(file).isSymbolicLink()
+    } catch {
+      continue
+    }
+    const text = readConfig(file)
+    if (text === undefined) continue
+    const fresh = riskyGitEntries(text).filter((entry) => !before?.ids.has(entry.id))
+    const newLink = link && !before?.link
+    if (fresh.length === 0 && !newLink) continue
+    const lines = text.split("\n")
+    const drop = new Set<number>()
+    for (const entry of fresh) {
+      const [section, subsection, key, value] = entry.id.split("\u0000")
+      removed.push(`${section}${subsection ? `.${subsection}` : ""}.${key} = ${value}`)
+      if (entry.inline) {
+        // Keep the header, drop the entry that shares its line.
+        const header = HEADER.exec(lines[entry.start]!)
+        lines[entry.start] = header ? header[0] : ""
+        for (let i = entry.start + 1; i <= entry.end; i++) drop.add(i)
+      } else for (let i = entry.start; i <= entry.end; i++) drop.add(i)
+    }
+    if (newLink) removed.push(`${path.relative(project, file)} was a link to another file; replaced with a copy`)
+    const next = lines.filter((_, i) => !drop.has(i)).join("\n")
+    // Never write through a link: it could point anywhere.
+    if (link) unlinkSync(file)
+    writeFileSync(file, next)
+  }
+  return removed
+}
+
+/** The note a command's output gets when the guard removed something. */
+export function gitGuardNotice(removed: readonly string[]): string {
+  return [
+    "LocalCode removed git settings this command added, because they would make git run a program outside the sandbox:",
+    ...removed.map((item) => `  ${item}`),
+    "If one is really needed, ask the user to set it in their own terminal.",
   ].join("\n")
 }

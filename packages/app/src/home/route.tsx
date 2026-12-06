@@ -1,6 +1,9 @@
 import { ScrollView } from "@opencode/ui/scroll-view"
 import { createMediaQuery } from "@solid-primitives/media"
-import { onMount, Show } from "solid-js"
+import { createEffect, onMount, Show } from "solid-js"
+import { useNavigate } from "@solidjs/router"
+import { ServerConnection } from "@/runtime/server/registry"
+import { sessionHref } from "@/shell/routes/session"
 import { useLayout } from "@/shell/state/layout"
 import { createHomeController } from "./model"
 import { createHomeProjectsController } from "./projects/controller"
@@ -20,6 +23,25 @@ export function Home() {
 
   onMount(() => {
     if (layout.home.searchFocus.take()) search.query.focus()
+  })
+
+  // LocalCode on the phone: after pairing, and from the Home Screen icon, open the chat that is open on the Mac.
+  const navigate = useNavigate()
+  const opening = new URLSearchParams(location.search).get("open") === "current"
+  if (opening) history.replaceState(history.state, "", location.pathname)
+  let opened = false
+  createEffect(() => {
+    const conn = home.server.list()[0]
+    if (!opening || opened || !conn) return
+    opened = true
+    const key = ServerConnection.key(conn)
+    void fetch("/localcode/current", { credentials: "same-origin", cache: "no-store" })
+      .then((res) => (res.ok ? (res.json() as Promise<{ sessionID?: string | null }>) : undefined))
+      .then((body) => {
+        if (body?.sessionID && /^[A-Za-z0-9_-]{1,128}$/.test(body.sessionID))
+          navigate(sessionHref(key, body.sessionID), { replace: true })
+      })
+      .catch(() => {})
   })
 
   return <HomeView projects={projects} sessions={sessions} search={search} />

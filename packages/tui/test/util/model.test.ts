@@ -35,13 +35,11 @@ describe("util.model", () => {
     )
   })
 
-  test("distinguishes variant-only switches from model switches", () => {
+  test("a variant-only switch shows nothing; a model switch is named", () => {
     const previous = { providerID: "openai", id: "gpt-5.5", variant: "medium" }
 
-    expect(switchLabel({ ...previous, variant: "high" }, undefined, previous)).toBe("Switched variant to high")
-    expect(switchLabel({ providerID: "openai", id: "gpt-5.5" }, undefined, previous)).toBe(
-      "Switched variant to default",
-    )
+    expect(switchLabel({ ...previous, variant: "high" }, undefined, previous)).toBe("")
+    expect(switchLabel({ providerID: "openai", id: "gpt-5.5" }, undefined, previous)).toBe("")
     expect(switchLabel({ providerID: "anthropic", id: "sonnet", variant: "high" }, undefined, previous)).toBe(
       "Switched model to anthropic/sonnet/high",
     )

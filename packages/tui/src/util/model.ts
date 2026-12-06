@@ -12,8 +12,8 @@ export function switchLabel(
   models?: readonly { providerID: string; id: string; name: string }[],
   previous?: { providerID: string; id: string; variant?: string },
 ) {
-  if (previous?.providerID === model.providerID && previous.id === model.id)
-    return `Switched variant to ${model.variant ?? "default"}`
+  // LocalCode: the same model again (only its variant changed) is not news, so nothing is shown.
+  if (previous?.providerID === model.providerID && previous.id === model.id) return ""
   const display = models?.find((item) => item.providerID === model.providerID && item.id === model.id)?.name
   if (display === undefined) return `Switched model to ${formatRef(model)}`
   const variant = model.variant && model.variant !== "default" ? ` (${model.variant})` : ""

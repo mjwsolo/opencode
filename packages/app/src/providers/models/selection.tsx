@@ -465,10 +465,11 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       if (!configuredModel.ready()) return
 
       // Catalog availability must not replace a user's choice with a default on the next submission.
-      return (
-        selectChosenModel(scope(), durable(), agent.current()?.name) ??
-        firstModel(() => agent.current()?.model, fallback)
-      )
+      // LocalCode: except for a local model that is no longer loaded. LocalCode offers only the Mac's loaded model, so a
+      // remembered one (the model before a switch on the Mac) would only block sending; the loaded model is used.
+      const chosen = selectChosenModel(scope(), durable(), agent.current()?.name)
+      if (chosen && (chosen.providerID !== "localcode" || validModel(chosen))) return chosen
+      return firstModel(() => agent.current()?.model, fallback)
     })
 
     const current = createMemo(() => {

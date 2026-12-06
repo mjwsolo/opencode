@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
+import { Show, createEffect, createMemo, createResource, createSignal, onCleanup, untrack } from "solid-js"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { createMediaQuery } from "@solid-primitives/media"
 import { Button } from "@opencode/ui/button"
@@ -104,6 +104,7 @@ function ComposerModelControl(props: {
   const shouldAnimate = createMemo<boolean>((previous) => previous ?? (props.loading && !props.preview))
   const mobile = createMediaQuery("(max-width: 767px)")
   const dialog = useDialog()
+  const [localcode] = createResource(() => import("@/localcode/sheet").then((m) => m.localcodeAvailable()))
 
   const open = (detail: number) => {
     if (!props.paid) return props.onUnpaidClick()
@@ -218,6 +219,27 @@ function ComposerModelControl(props: {
             </Button>
           }
         >
+          {/* LocalCode on the phone: the chip opens LocalCode's own model sheet, which can switch and download. */}
+          <Show
+            when={!localcode()}
+            fallback={
+              <Button
+                variant="ghost-muted"
+                size="normal"
+                style={{ height: "28px" }}
+                class="min-w-0 max-w-[60cqw] justify-start ![font-weight:440]"
+                data-action="composer-model"
+                data-control-type="localcode"
+                onClick={() =>
+                  void import("@/localcode/sheet").then(({ DialogLocalCode }) =>
+                    dialog.show(() => <DialogLocalCode model={props.model} />, props.onClose),
+                  )
+                }
+              >
+                {content()}
+              </Button>
+            }
+          >
           <ModelSelectorDrawer
             model={props.model}
             trigger={(triggerProps) => (
@@ -236,6 +258,7 @@ function ComposerModelControl(props: {
             )}
             onClose={props.onClose}
           />
+          </Show>
         </Show>
       </Tooltip>
     </Show>

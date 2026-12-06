@@ -42,8 +42,13 @@ export const Output = Schema.Array(FileSystem.Match)
 type EncodedOutput = typeof Output.Encoded
 
 /** Format raw search matches into concise model content. */
-export const toModelContent = (matches: EncodedOutput, truncated = false) => {
-  const lines = matches.length === 0 ? ["No matches found"] : [`Found ${matches.length} matches`]
+export const toModelContent = (matches: EncodedOutput, truncated = false, include?: string) => {
+  // LocalCode: a filtered search that finds nothing says what it left out, so a model does not read
+  // "no matches in *.py" as "not in the project" and give up (seen on small models in the release gate).
+  const none = include
+    ? `No matches found in files matching ${include}. Other file types were not searched.`
+    : "No matches found"
+  const lines = matches.length === 0 ? [none] : [`Found ${matches.length} matches`]
   let current = ""
   for (const match of matches) {
     if (current !== match.entry.path) {
@@ -142,6 +147,7 @@ export const Plugin = {
                     entry: { ...match.entry, path: path.resolve(location.directory, match.entry.path) },
                   })),
                   result.truncated,
+                  input.include,
                 ),
                 metadata: { matches: result.matches.length, truncated: result.truncated },
               })),

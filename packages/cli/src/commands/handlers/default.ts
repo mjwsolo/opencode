@@ -16,6 +16,7 @@ import { OpenCode } from "@opencode/client/promise"
 import { findSession } from "../../session-target"
 import { errorMessage } from "../../util/error"
 import { RemoteAccess } from "../../services/remote-access"
+import { Tailscale } from "../../services/tailscale"
 
 export default Runtime.handler(Commands, (input) =>
   Effect.gen(function* () {
@@ -78,16 +79,52 @@ export default Runtime.handler(Commands, (input) =>
     const runPromise = Effect.runPromiseWith(context)
     const service = server.service
     // Phone access forwards to the TUI's own private server; a --server client does not own one.
-    const remote = requestedServer === undefined ? RemoteAccess.make({
-            target: server.endpoint.url,
-            authorization: RemoteAccess.basicAuthorization(server.endpoint.auth),
-          }) : undefined
-    if (remote) yield* Effect.addFinalizer(() => Effect.promise(() => remote.stop()))
+    const remote =
+      requestedServer === undefined
+        ? {
+            ...RemoteAccess.make({
+              target: server.endpoint.url,
+              authorization: RemoteAccess.basicAuthorization(server.endpoint.auth),
+              // The launcher's model manager on loopback, so the phone can switch models, add vision and benchmark.
+              control: localControl(),
+              // /permissions and /skills switches, through the same settings file the Mac's dialogs write.
+              settings: {
+                get: () => runPromise(config.get()).then(phoneSettings),
+                set: (change) =>
+                  runPromise(
+                    config.update((draft) => {
+                      const session = ((draft as any).session ??= {})
+                      for (const [key, value] of Object.entries(change)) {
+                        if (key === "disabled_skills" && Array.isArray(value) && value.length === 0) delete session[key]
+                        else session[key] = value
+                      }
+                    }),
+                  ).then(phoneSettings),
+              },
+            }),
+            // Tailscale setup from inside /remote, so the owner never leaves LocalCode on the Mac.
+            tailscale: {
+              status: Tailscale.status,
+              installSize: Tailscale.installSize,
+              install: Tailscale.install,
+              connect: Tailscale.connect,
+              open: Tailscale.open,
+              iphoneAppURL: Tailscale.IPHONE_APP_URL,
+            },
+          }
+        : undefined
+    if (remote)
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(() => {
+          Tailscale.stopConnecting()
+          return remote.stop()
+        }),
+      )
     yield* run({
       remote,
       app: {
         name: process.env.OPENCODE_CLIENT ?? OPENCODE_ARTIFACT,
-        version: OPENCODE_VERSION,
+        version: displayVersion(),
         channel: process.env.OPENCODE_TUI_CHANNEL ?? OPENCODE_CHANNEL,
         highlights: OPENCODE_HIGHLIGHTS,
       },
@@ -151,3 +188,27 @@ export default Runtime.handler(Commands, (input) =>
     }).pipe(Effect.provide(LayerNode.compile(Global.node)))
   }),
 )
+
+// LocalCode: the launcher passes the installed package version, so a release candidate shows "0.5.44rc6" in the
+// footer while the binary itself carries only the base version (it is promoted to the final release unchanged).
+function displayVersion() {
+  const installed = process.env.LOCALCODE_VERSION ?? ""
+  return /^\d+\.\d+\.\d+((a|b|rc)\d+)?$/.test(installed) ? installed : OPENCODE_VERSION
+}
+
+function localControl() {
+  const url = process.env.LOCALCODE_CONTROL_URL ?? ""
+  const token = process.env.LOCALCODE_CONTROL_TOKEN ?? ""
+  if (!token || !/^http:\/\/127\.0\.0\.1:\d{1,5}\/?$/.test(url)) return undefined
+  return { url, token }
+}
+
+function phoneSettings(info: any): RemoteAccess.PhoneSettings {
+  const session = info?.session ?? {}
+  return {
+    sandbox: session.sandbox !== false,
+    sandbox_network: session.sandbox_network !== false,
+    permissions: session.permissions === "autoaccept" ? "autoaccept" : "prompt",
+    disabled_skills: Array.isArray(session.disabled_skills) ? session.disabled_skills : [],
+  }
+}

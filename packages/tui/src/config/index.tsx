@@ -161,6 +161,10 @@ export const Info = Schema.Struct({
       thinking: Schema.optional(Schema.Literals(["show", "hide"])).annotate({
         description: "Show or hide model reasoning by default",
       }),
+      // LocalCode: whether models that can reason do so before answering (off by default: faster).
+      reasoning: Schema.optional(Schema.Literals(["off", "on"])).annotate({
+        description: "Let models that can reason think before answering",
+      }),
       grouping: Schema.optional(Schema.Literals(["auto", "none"])).annotate({
         description: "Group related transcript items automatically or render each item separately",
       }),
@@ -185,6 +189,9 @@ export const Info = Schema.Struct({
       }),
       sandbox_network: Schema.optional(Schema.Boolean).annotate({
         description: "Allow network access inside the shell sandbox (default on)",
+      }),
+      project_context: Schema.optional(Schema.Boolean).annotate({
+        description: "Send the project's LOCALCODE.md to the model with every request (default on)",
       }),
       disabled_skills: Schema.optional(Schema.Array(Schema.String)).annotate({
         description: "Skills switched off in /skills: not offered to the model and not loadable",
@@ -408,8 +415,9 @@ export function useCursorStyle() {
 
 /** Reactive accessor for the temporary "new-designs" experiment. */
 export function useNewDesigns() {
-  const config = useConfig()
-  return () => config.data.experimental?.["new-designs"] === true
+  // LocalCode: upstream's unfinished "new designs" experiment is never used, even if an old config switched it on (it
+  // changed list markers, Settings and footers half way).
+  return () => false
 }
 
 /** Reactive accessor for the temporary "client-mcp" experiment. */

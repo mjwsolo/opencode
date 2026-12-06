@@ -1,5 +1,5 @@
 import { Plugin } from "@opencode/plugin/tui"
-import { createMemo, Match, Show, Switch } from "solid-js"
+import { createMemo, Show } from "solid-js"
 import { useTerminalDimensions } from "@opentui/solid"
 import { usePlugin } from "../../plugin/context"
 import { Slot } from "../../plugin/render"
@@ -13,37 +13,17 @@ export function homeFooterVisibility(width: number) {
 }
 
 function Mcp(props: { context: Plugin.Context }) {
-  const dimensions = useTerminalDimensions()
-  const visibility = createMemo(() => homeFooterVisibility(dimensions().width))
   const list = createMemo(() => props.context.data.location.mcp.server.list(props.context.location) ?? [])
   const failed = createMemo(() => list().filter((item) => item.status.status === "failed").length)
-  const count = createMemo(() => list().filter((item) => item.status.status === "connected").length)
 
+  // LocalCode: the home screen stays quiet. Only a server that failed to start is worth a line; click it for /mcps.
   return (
-    <Show when={list().length}>
+    <Show when={failed()}>
       <box gap={1} flexDirection="row" flexShrink={0} onMouseUp={() => props.context.keymap.dispatch("mcp.list")}>
         <text fg={props.context.theme.text.base}>
-          <Switch>
-            <Match when={failed()}>
-              <span style={{ fg: props.context.theme.text.feedback.error.base }}>⊙ </span>
-              {failed()} MCP failed
-            </Match>
-            <Match when={true}>
-              <span
-                style={{
-                  fg:
-                    count() > 0 ? props.context.theme.text.feedback.success.base : props.context.theme.text.muted,
-                }}
-              >
-                ⊙{" "}
-              </span>
-              {count()} MCP
-            </Match>
-          </Switch>
+          <span style={{ fg: props.context.theme.text.feedback.error.base }}>⊙ </span>
+          {failed()} MCP failed
         </text>
-        <Show when={visibility().mcpCommand}>
-          <text fg={props.context.theme.text.muted}>/mcps</text>
-        </Show>
       </box>
     </Show>
   )

@@ -5,6 +5,7 @@ import { Menu } from "@opencode/ui/menu"
 import { useLanguage } from "@/runtime/i18n/language"
 import { usePlatform } from "@/runtime/platform/platform"
 import { useServer } from "@/runtime/server/current"
+import { useDialog } from "@opencode/ui/context/dialog"
 import { ServerConnection } from "@/runtime/server/registry"
 import type { LocalProject } from "@/shell/state/layout"
 import { fileManagerApp } from "@/home/projects/file-manager"
@@ -22,6 +23,7 @@ export const ProjectOptions: Component<{
   class?: string
   size?: "small" | "normal" | "large"
 }> = (props) => {
+  const dialog = useDialog()
   const language = useLanguage()
   const platform = usePlatform()
   const revealProject = useRevealProject()
@@ -64,6 +66,21 @@ export const ProjectOptions: Component<{
           <Show when={props.onRename} keyed>
             {(rename) => <Menu.Item onSelect={rename}>{language.t("common.rename")}</Menu.Item>}
           </Show>
+          {/* LocalCode: the project's instructions file, as Settings > Project context on the Mac. */}
+          <Menu.Item
+            onSelect={() =>
+              void import("@/localcode/project-context").then(({ DialogProjectContext, projectContextApi }) =>
+                dialog.show(() => (
+                  <DialogProjectContext
+                    directory={props.project.worktree}
+                    api={projectContextApi(context.sdk.api as Parameters<typeof projectContextApi>[0])}
+                  />
+                )),
+              )
+            }
+          >
+            Project context (LOCALCODE.md)
+          </Menu.Item>
           <Show when={revealProject.available(props.server)}>
             <Menu.Item onSelect={() => revealProject.reveal(props.server, props.project)}>
               {language.t(fileManagerApp(platform.os ?? "unknown").actionLabel)}

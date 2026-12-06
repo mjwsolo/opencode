@@ -1,4 +1,5 @@
-import { Component, createEffect, createMemo, createSignal, onCleanup, Show, untrack } from "solid-js"
+import { Component, createEffect, createMemo, createResource, createSignal, onCleanup, Show, untrack } from "solid-js"
+import { useDialog } from "@opencode/ui/context/dialog"
 import fuzzysort from "fuzzysort"
 import type { McpServer } from "@opencode/client/promise"
 import { useData } from "@/runtime/server/current"
@@ -56,6 +57,10 @@ export function McpDialog(props: {
   const language = useLanguage()
   const platform = usePlatform()
   const [query, setQuery] = createSignal("")
+  const dialog = useDialog()
+  const [localcode] = createResource(() => import("@/localcode/sheet").then((m) => m.localcodeAvailable()))
+  const openLocalCode = (start: "import") =>
+    void import("@/localcode/sheet").then(({ DialogLocalCode }) => dialog.show(() => <DialogLocalCode start={start} importKind="mcp" />))
 
   const servers = createMemo(() => props.servers ?? [])
   const statusOf = (name: string) => servers().find((server) => server.name === name)?.status
@@ -309,6 +314,14 @@ export function McpDialog(props: {
               )
             }}
           </SearchList>
+          {/* LocalCode on the phone: bring over servers other agents use. */}
+          <Show when={localcode()}>
+            <div data-slot="mcp-localcode-actions" class="flex flex-col gap-1 border-t border-v2-border-border-muted px-2 pt-2">
+              <Button variant="ghost" class="w-full !h-10 !justify-start" icon="download" onClick={() => openLocalCode("import")}>
+                Import from other agents
+              </Button>
+            </div>
+          </Show>
         </DialogBody>
       </div>
     </Dialog>

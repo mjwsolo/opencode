@@ -410,7 +410,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           if (!value) {
             return {
               provider: "",
-              model: "No model loaded · /models",
+              model: "",
               reasoning: false,
             }
           }

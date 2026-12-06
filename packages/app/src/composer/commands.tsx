@@ -11,6 +11,7 @@ import { formatServerError } from "@/runtime/server/errors"
 import { showToast } from "@/shell/notifications/toast"
 import { toaster } from "@opencode/ui/toast"
 import { createConfigReloadState, transitionConfigReload, type ConfigReloadEvent } from "@/composer/reload-machine"
+import { createResource } from "solid-js"
 
 const withCategory = (category: string) => {
   return (option: Omit<CommandOption, "category">): CommandOption => ({
@@ -31,16 +32,8 @@ export const useComposerCommands = (input: { model?: ModelSelection } = {}) => {
   const model = input.model ?? local.model
   const modelCommand = withCategory(language.t("command.category.model"))
   const agentCommand = withCategory(language.t("command.category.agent"))
-  const providerCommand = withCategory(language.t("command.category.provider"))
   const viewCommand = withCategory(language.t("command.category.view"))
   const serverCommand = withCategory(language.t("command.category.server"))
-
-  // Mirrors the TUI's `/connect`, which the Console's setup steps tell people to run.
-  const connectProvider = async () => {
-    const { DialogConnectProvider } = await import("@/providers/connect/dialog")
-    // Like the TUI, the model chosen after connecting applies to this composer.
-    void dialog.show(() => <DialogConnectProvider directory={workspace().directory} selection={model} />)
-  }
 
   // Mirrors the TUI's `/reload`. The server rebuilds every loaded location and announces the changed agents,
   // commands, models and skills, so the data layer refreshes them without restarting the app.
@@ -83,7 +76,16 @@ export const useComposerCommands = (input: { model?: ModelSelection } = {}) => {
     })
   }
 
+  // LocalCode's own model, image support and benchmark screens, on the phone (behind /remote) only.
+  const [localcode] = createResource(() => import("@/localcode/sheet").then((m) => m.localcodeAvailable()))
+  const openLocalCode = (start: "models" | "vision" | "bench" | "server") =>
+    void import("@/localcode/sheet").then(({ DialogLocalCode }) =>
+      dialog.show(() => <DialogLocalCode model={model} start={start} />),
+    )
+
+  // On the phone the one model screen is LocalCode's: it can switch and download, the generic list cannot.
   const chooseModel = () => {
+    if (localcode()) return openLocalCode("models")
     void dialog.show(() => <DialogSelectModel model={model} />)
   }
 
@@ -112,7 +114,8 @@ export const useComposerCommands = (input: { model?: ModelSelection } = {}) => {
       title: language.t("command.model.choose"),
       description: language.t("command.model.choose.description"),
       keybind: "mod+'",
-      slash: "model",
+      // /models is the phone's name for the same screen; listing both read as two different things.
+      slash: localcode() ? undefined : "model",
       onSelect: chooseModel,
     }),
     modelCommand({
@@ -128,12 +131,81 @@ export const useComposerCommands = (input: { model?: ModelSelection } = {}) => {
       description: language.t("command.usage.view.description"),
       onSelect: () => void viewUsage(),
     }),
-    providerCommand({
-      id: "provider.connect",
-      title: language.t("command.provider.connect"),
-      description: language.t("command.provider.connect.description"),
-      slash: "connect",
-      onSelect: connectProvider,
+    // LocalCode: no /connect; models run on this Mac, there are no cloud providers to sign in to.
+    modelCommand({
+      id: "localcode.models",
+      title: "Models",
+      description: "Switch or download a model on your Mac",
+      slash: "models",
+      disabled: !localcode(),
+      onSelect: () => openLocalCode("models"),
+    }),
+    // Inside a chat /mcps comes from the session's commands; before one, the same screen opens from here, as on the Mac.
+    modelCommand({
+      id: "localcode.mcps",
+      title: language.t("command.mcp.toggle"),
+      description: "Turn MCP servers on or off, import",
+      slash: "mcps",
+      disabled: !!params.id,
+      onSelect: () =>
+        void import("@/providers/connect/mcp-dialog").then(({ DialogMcp }) =>
+          dialog.show(() => <DialogMcp directory={workspace().directory} />),
+        ),
+    }),
+    // /thinking, as on the Mac: turns the model's thinking variant on or off when it has one.
+    modelCommand({
+      id: "localcode.thinking",
+      title: model.variant.current() === "thinking" ? "Turn thinking off" : "Turn thinking on",
+      description: "Thinking is slower and shows its reasoning",
+      slash: "thinking",
+      disabled: !model.variant.list().includes("thinking"),
+      onSelect: () => {
+        const on = model.variant.current() === "thinking"
+        model.variant.set(on ? "none" : "thinking")
+        showToast({ title: on ? "Thinking off" : "Thinking on: slower, shows reasoning" })
+      },
+    }),
+    modelCommand({
+      id: "localcode.cd",
+      title: "Change folder",
+      description: "Move this chat to another folder on the Mac",
+      slash: "cd",
+      onSelect: () =>
+        void import("@/localcode/cd").then(({ DialogCd }) =>
+          dialog.show(() => (
+            <DialogCd
+              directory={workspace().directory}
+              move={
+                params.id
+                  ? (directory) => sdk.api.session.move({ sessionID: params.id!, directory })
+                  : undefined
+              }
+            />
+          )),
+        ),
+    }),
+    modelCommand({
+      id: "localcode.server",
+      title: "Model server",
+      description: "Status, speed, start or stop, API port",
+      slash: "server",
+      disabled: !localcode(),
+      onSelect: () => openLocalCode("server"),
+    }),
+    modelCommand({
+      id: "localcode.skills",
+      title: "Skills",
+      description: "Switch skills on or off, import from other agents",
+      slash: "skills",
+      onSelect: () => void import("@/localcode/skills").then(({ DialogSkills }) => dialog.show(() => <DialogSkills />)),
+    }),
+    modelCommand({
+      id: "localcode.bench",
+      title: "Benchmark",
+      description: "Measure the loaded model's speed",
+      slash: "bench",
+      disabled: !localcode(),
+      onSelect: () => openLocalCode("bench"),
     }),
     serverCommand({
       id: "config.reload",

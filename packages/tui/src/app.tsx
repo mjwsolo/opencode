@@ -512,6 +512,7 @@ function App() {
   const startup = useTuiStartup()
   const config = useConfig()
   const devtools = createMemo(() => config.data.debug?.devtools ?? app.channel === "local")
+  const remoteEnabled = () => config.data.experimental?.enabled === true
   const route = useRoute()
   const dimensions = useTerminalDimensions()
   const renderer = useRenderer()
@@ -553,6 +554,8 @@ function App() {
     }, 50)
   }
   onMount(() => renderer.once(CliRenderEvents.FRAME, afterFrame))
+  // LocalCode: an arrow pointer by default, as in Claude Code and Codex; the input sets the text cursor itself.
+  onMount(() => renderer.setMousePointer("default"))
   onCleanup(() => {
     disposed = true
     renderer.off(CliRenderEvents.FRAME, afterFrame)
@@ -561,6 +564,10 @@ function App() {
   // A phone asking to pair opens /remote wherever the owner is, so the request is approved or denied, never missed.
   const remote = remoteHost()
   if (remote) {
+    // Switching the experimental setting off ends sharing at once: nothing stays reachable from the phone.
+    createEffect(() => {
+      if (!remoteEnabled() && remote.state()) void remote.stop()
+    })
     let seen = 0
     const off = remote.onChange(() => {
       const count = remote.state()?.requests.length ?? 0
@@ -572,6 +579,8 @@ function App() {
       seen = count
     })
     onCleanup(off)
+    // The phone opens the chat that is open here.
+    createEffect(() => remote.setCurrentSession(route.data.type === "session" ? route.data.sessionID : undefined))
   }
   createEffect(() => {
     if (client.connection.status() !== "connected") return
@@ -1134,8 +1143,10 @@ function App() {
       },
       {
         name: "server.pair",
-        title: "Remote control from your phone",
-        slash: { name: "remote", aliases: ["phone"] },
+        title: "Remote control from your phone (experimental)",
+        slash: { name: "remote" },
+        // Experimental: off until Experimental features is switched on in /settings.
+        enabled: remoteEnabled,
         run: () => {
           dialog.replace(() => <DialogRemote />)
         },

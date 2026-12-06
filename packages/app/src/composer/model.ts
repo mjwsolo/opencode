@@ -1,4 +1,5 @@
 import { ImagePreview } from "@opencode/ui/image-preview"
+import { HIDDEN_SERVER_COMMANDS, PHONE_MENU } from "@/localcode/menu"
 import { useDialog } from "@opencode/ui/context/dialog"
 import type { ReferenceInfo } from "@opencode/client/promise"
 import type { Links, MountedSession } from "@opencode/plugin/gui"
@@ -260,7 +261,9 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
   ])
 
   const slashCommands = createMemo(() => [
-    ...(data.location.command.list({ directory: sdk().directory }) ?? []).map((item) => ({
+    ...(data.location.command.list({ directory: sdk().directory }) ?? [])
+      .filter((item) => !HIDDEN_SERVER_COMMANDS.has(item.name))
+      .map((item) => ({
       id: `custom.${item.name}`,
       trigger: item.name,
       title: item.name,
@@ -268,7 +271,7 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
       type: "custom" as const,
     })),
     ...command.options
-      .filter((item) => !item.disabled && !item.id.startsWith("suggested.") && item.slash)
+      .filter((item) => !item.disabled && !item.id.startsWith("suggested.") && item.slash && PHONE_MENU.has(item.slash))
       .map((item) => ({
         id: item.id,
         trigger: item.slash!,

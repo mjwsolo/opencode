@@ -8,6 +8,10 @@ import { useData } from "../context/data"
 import type { LocationRef } from "@opencode/client"
 import { useConfig } from "../config"
 import { useToast } from "../ui/toast"
+import { DialogImport } from "./localcode-import"
+import { armStepBack, stepBack } from "../util/step-back"
+
+const IMPORT_SKILLS_ROW = "__import_skills__"
 
 export type DialogSkillProps = {
   location?: LocationRef
@@ -17,6 +21,7 @@ export type DialogSkillProps = {
 /** Where a skill folder lives, from its path: project, user config, shared agents folder or other. */
 export function skillSource(file: string) {
   const dir = file.replace(/\/SKILL\.md$/i, "")
+  if (dir.startsWith("skill://") || dir.includes("/localcode/agent_skills/")) return "built in"
   if (dir.includes("/.localcode-agent/skills/")) return "project"
   if (dir.includes("/localcode-agent/skills/")) return "user"
   if (dir.includes("/.agents/skills/")) return "shared (~/.agents)"
@@ -76,28 +81,37 @@ export function DialogSkill(props: DialogSkillProps) {
   const showError = createMemo(() => Boolean(loadError()))
 
   const options = createMemo<DialogSelectOption<string>[]>(() => {
-    if (showError()) return []
+    // Nothing until the skills arrive: a list holding only the import row would keep its highlight afterwards.
+    if (showError() || skills.loading) return []
     const list = skills() ?? []
-    const maxWidth = Math.max(0, ...list.map((s) => s.name.length))
+    // The id, lowercase like every other skill, is what @ completes.
     const off = disabled()
-    return list.map((skill) => ({
-      title: `${off.includes(skill.id) ? "[ ]" : "[x]"} ${skill.name.padEnd(maxWidth)}`,
-      description: skill.description?.replace(/\s+/g, " ").trim(),
-      footer: `${skillSource(skill.path)} · ~${skillTokens(skill.description)} tok${
-        skill.autoinvoke === false ? " · manual only" : ""
-      }${off.includes(skill.id) ? " · off" : ""}`,
+    const rows: DialogSelectOption<string>[] = list.map((skill) => ({
+      // Laid out like /mcps: the name, and on or off in colour. Use one by typing @ and its name.
+      title: skill.id,
+      description: "",
+      footer: off.includes(skill.id) ? "○ off" : "● on",
+      footerColor: off.includes(skill.id) ? theme.text.muted : theme.text.feedback.success.base,
       value: skill.id,
-      onSelect: () => {
-        if (off.includes(skill.id)) {
-          toast.show({ variant: "warning", title: "Skills", message: `${skill.name} is off (press space to turn it on)`, duration: 3000 })
-          return
-        }
-        props.onSelect(skill.id)
-        dialog.clear()
-      },
+      // Enter or a click switches it on or off, as in /mcps; a skill is used by typing @ and its name.
+      onSelect: () => void toggle(skill.id),
     }))
+    return [
+      ...rows,
+      {
+        title: "+ Import skills from Claude Code, Codex or Cursor",
+        value: IMPORT_SKILLS_ROW,
+        description: "",
+        category: " ",
+        onSelect: () => {
+          armStepBack()
+          dialog.replace(() => <DialogImport kind="skill" />, stepBack(() => dialog.replace(() => <DialogSkill {...props} />), () => dialog.stack.length > 0))
+        },
+      },
+    ]
   })
 
+  const [focusedRow, setFocusedRow] = createSignal<string>()
   return (
     <DialogSelect
       title="Skills"
@@ -105,11 +119,14 @@ export function DialogSkill(props: DialogSkillProps) {
       titlePlaceholder="Search skills"
       options={options()}
       preserveSelection
-      actions={[
+      onMove={(option) => setFocusedRow(option.value as string)}
+      // Space switches the highlighted skill on or off; no key-hint row.
+      actions={focusedRow() === IMPORT_SKILLS_ROW ? [] : [
         {
+          silent: true,
           title: "on/off",
           command: "dialog.skill.toggle",
-          onTrigger: (option) => void toggle(option.value as string),
+          onTrigger: (option) => option.value !== IMPORT_SKILLS_ROW && void toggle(option.value as string),
         },
       ]}
       renderFilter={!showError() && !skills.loading}

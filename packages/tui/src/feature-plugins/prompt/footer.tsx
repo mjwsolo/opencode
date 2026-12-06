@@ -109,17 +109,6 @@ export function PromptFooter(props: {
             </text>
           </Match>
         </Switch>
-        <Show when={props.showDetails && layout().shortcuts && idle()}>
-          <text
-            fg={interactive() ? props.context.theme.text.base : props.context.theme.text.action.primary.disabled}
-            attributes={interactive() ? 0 : TextAttributes.DIM}
-            wrapMode="none"
-            flexShrink={0}
-          >
-            /{" "}
-            <span style={interactive() ? { fg: props.context.theme.text.muted } : {}}>commands</span>
-          </text>
-        </Show>
       </Match>
       <Match when={props.mode === "shell"}>
         <text fg={props.context.theme.text.base} flexShrink={0}>

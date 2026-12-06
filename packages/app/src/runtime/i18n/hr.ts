@@ -684,7 +684,7 @@ export const dict = {
   "settings.about.otherContributor.other": "{{count}} drugih",
   "settings.about.firstPublished": "Prvi put objavljeno u Missouriju, SAD",
   "settings.about.firstIllustrated": "Prvi put ilustrirano u Londonu, Engleska",
-  "settings.about.website": "www.opencode.ai",
+  "settings.about.website": "mjwsolo.github.io/localcode",
   "settings.about.description": "OpenCode, agent za kodiranje otvorenog koda",
   "settings.about.trademark": "OpenCode je registrirani zaštitni znak Anomaly Innovations, Inc.",
   "settings.about.typeset": "Označeno u Inter i IBM Plex Mono",

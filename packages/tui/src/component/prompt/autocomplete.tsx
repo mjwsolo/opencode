@@ -29,7 +29,6 @@ import { useTuiPaths } from "../../context/runtime"
 import { useConfig, useNewDesigns } from "../../config"
 import { useLocation } from "../../context/location"
 import { useTheme } from "../../context/theme"
-import { SplitBorder } from "../../ui/border"
 import { useRenderer, useTerminalDimensions } from "@opentui/solid"
 import { Locale } from "../../util/locale"
 import type { ChipData, PromptInfo, PromptPartRef } from "../../prompt/history"
@@ -487,7 +486,7 @@ export function Autocomplete(props: {
       // and only the names on its allowlist (util/localcode-menu.ts).
       const slash = menuSlash(command)
       if (!slash?.name) return []
-      return offeredNames(command).map((name) => ({
+      return offeredNames(command, config.experimental).map((name) => ({
         display: `/${name}`,
         description: command.description ?? command.title,
         onSelect: slash.arguments ? () => insertSlash(name) : command.run,
@@ -869,13 +868,9 @@ export function Autocomplete(props: {
       left={position().x}
       width={position().width}
       zIndex={100}
-      {...SplitBorder}
-      // Painted bars: no gaps between rows in any terminal font.
-      customBorderChars={{ ...SplitBorder.customBorderChars, vertical: " " }}
-      // Under new designs each row draws its own left rail so the selected row can show the selection bar.
-      border={newDesigns() ? ["right"] : SplitBorder.border}
-      borderColor={theme.border.base}
-      backgroundColor={theme.border.base}
+      // LocalCode: no side bars. Painted edge columns read as two scrollbars; the popup is one flat panel.
+      // Under new designs each row still draws its own left rail so the selected row can show the selection bar.
+      backgroundColor={theme.background.raised.high}
     >
       <scrollbox
         ref={(r: ScrollBoxRenderable) => {

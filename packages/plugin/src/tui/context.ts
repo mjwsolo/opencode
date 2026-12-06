@@ -359,6 +359,9 @@ export interface DialogSelectOption<Value> {
   readonly footer?: string
   readonly category?: string
   readonly disabled?: boolean
+  /** LocalCode: an information row. It is shown and can be scrolled past, but Enter or a click does nothing (the
+   *  dialog stays open instead of closing on it). */
+  readonly info?: boolean
 }
 
 export type DialogSelectAction<Value> = {

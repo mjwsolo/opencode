@@ -24,6 +24,8 @@ import { useConfig, useCursorStyle, useNewDesigns } from "../config"
 import { moveSelection, reconcileSelection } from "./select-controller"
 
 export interface DialogSelectProps<T> {
+  /** The text of a category heading, e.g. to put column labels beside it. Search still matches the plain category. */
+  categoryLabel?: (category: string) => string
   title: string
   titleView?: JSX.Element
   /** Muted line below the title, under the "new-designs" experiment. Not shown with `searchInTitle`. */
@@ -80,6 +82,8 @@ type DialogSelectActionBase<T> = {
    */
   group?: "primary" | "secondary"
   hidden?: boolean
+  /** LocalCode: the key works but is not listed in the footer (a plain list needs no legend). */
+  silent?: boolean
   disabled?: boolean | ((option: DialogSelectOption<T> | undefined) => boolean)
 }
 
@@ -203,6 +207,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
   })
   const visibleActions = createMemo(() => [
     ...shownActions()
+      .filter((item) => !item.silent)
       .map((item) => ({ ...item, label: actionLabels().get(item.command) ?? "" }))
       .filter((item) => item.label),
     ...(props.footerHints ?? []),
@@ -761,7 +766,10 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
             // Under new designs rows run edge to edge: a 1-cell gutter holds the selection bar on the left.
             paddingLeft={newDesigns() ? 0 : 1}
             paddingRight={newDesigns() ? 0 : 1}
-            scrollbarOptions={{ visible: false }}
+            // LocalCode: no scrollbars. The thumb is drawn cell by cell and shows gaps between lines in some
+            // terminals; the "more below" hint says when rows overflow, as in every other LocalCode dialog.
+            horizontalScrollbarOptions={{ visible: false }}
+            verticalScrollbarOptions={{ visible: false }}
             scrollAcceleration={scrollAcceleration()}
             ref={(r: ScrollBoxRenderable) => {
               scroll = r
@@ -775,7 +783,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
               {([category, options], index) => (
                 <>
                   <Show when={category}>
-                    <DialogSelectCategory title={category} first={index() === 0} />
+                    <DialogSelectCategory title={props.categoryLabel?.(category) ?? category} first={index() === 0} />
                   </Show>
                   <For each={options}>
                     {(option) => {
@@ -874,6 +882,8 @@ export function DialogSelectChoice(props: { value: string; active: boolean; open
 function DialogSelectCategory(props: { title: string; first: boolean }) {
   const theme = useTheme().surface("dialog")
   const newDesigns = useNewDesigns()
+  // LocalCode: a blank category heading is just a one-line gap (e.g. between a list and its "+ Import" rows).
+  if (!props.title.trim()) return <box height={props.first ? 0 : 1} />
   return (
     <box paddingTop={props.first ? 0 : 1} paddingLeft={DIALOG_LIST_INSET - (newDesigns() ? 0 : 1)}>
       <text fg={newDesigns() ? theme.text.muted : theme.hue.accent[200]} attributes={TextAttributes.BOLD}>

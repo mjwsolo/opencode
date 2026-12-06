@@ -1,3 +1,7 @@
+import { readFileSync } from "fs"
+import path from "path"
+import { parse } from "jsonc-parser"
+import { Global } from "@opencode/util/global"
 export * as LocalContext from "./local-context.js"
 
 /**
@@ -59,4 +63,19 @@ function compact(value: unknown): unknown {
     }
   }
   return result
+}
+
+/**
+ * Settings > Use project context (`session.project_context` in cli.json, on unless set to false): whether
+ * LOCALCODE.md reaches the model. Read on every request, so a toggle applies to the next message.
+ */
+export function projectContextOn(configDir: string = Global.Path.config): boolean {
+  try {
+    const text = readFileSync(path.join(configDir, "cli.json"), "utf8")
+    const value = (parse(text, [], { allowTrailingComma: true }) as { session?: { project_context?: unknown } } | undefined)
+      ?.session?.project_context
+    return value !== false
+  } catch {
+    return true
+  }
 }

@@ -681,7 +681,7 @@ export const dict = {
   "settings.about.otherContributor.other": "{{count}} người khác",
   "settings.about.firstPublished": "Xuất bản lần đầu ở Missouri, Mỹ",
   "settings.about.firstIllustrated": "Minh họa đầu tiên ở London, Anh",
-  "settings.about.website": "www.opencode.ai",
+  "settings.about.website": "mjwsolo.github.io/localcode",
   "settings.about.description": "OpenCode, tác nhân mã hóa nguồn mở",
   "settings.about.trademark": "OpenCode là nhãn hiệu đã đăng ký của Anomaly Innovations, Inc.",
   "settings.about.typeset": "Bộ sắp chữ trong Inter và IBM Plex Mono",

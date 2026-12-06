@@ -47,15 +47,15 @@ type Group = {
   installed_count?: number
   downloading?: boolean
   pct?: number | null
-  vision?: "none" | "ready" | "download"
+  vision?: "none" | "ready" | "download" | "included"
   vision_size_gb?: number
 }
 
-/** Picker column: whether the model reads images, and whether its vision file still needs downloading. */
+/** Picker column: what the model reads (text, or text and images), and what image support still costs to download. */
 export function visionLabel(g: { vision?: string; vision_size_gb?: number }) {
-  if (g.vision === "ready") return "Images"
-  if (g.vision === "download") return `Images +${(g.vision_size_gb ?? 0).toFixed(1)} GB`
-  return "Text only"
+  if (g.vision === "ready" || g.vision === "included") return "Text & Images"
+  if (g.vision === "download") return `Text & Images +${(g.vision_size_gb ?? 0).toFixed(1)} GB`
+  return "Text"
 }
 type Quant = {
   filename: string
@@ -541,18 +541,16 @@ export function DialogLocalcodeQuant(props: { group: Group }) {
         title={quants.loading ? `${props.group.display_name} · loading…` : props.group.display_name}
         placeholder="Search versions…"
         onMove={(option) => setSelected(option.value)}
+        categoryLabel={(category) => `${category.padEnd(nameWidth())}${"Size".padEnd(10)}${showHeadroom() ? "Free RAM" : ""}`}
         onFilter={() => setSelected(undefined)}
         footer={
           <box gap={1}>
-            <text fg={theme.text.muted}>★ recommended · max = largest that fits</text>
+            <text fg={theme.text.muted}>
+              ★ recommended · max = largest that fits{props.group.vision && props.group.vision !== "none" ? " · sizes include image support" : ""}
+            </text>
             <Show when={quants()?.listing}>
               <text fg={theme.text.muted}>Checking downloads…</text>
             </Show>
-            <text fg={theme.text.muted}>
-              {"".padEnd(nameWidth())}
-              {"Size".padEnd(10)}
-              {showHeadroom() ? "Free" : ""}
-            </text>
           </box>
         }
         options={options()}

@@ -37,8 +37,8 @@ describe("imageGuard", () => {
 describe("quant row labels", () => {
   test("headroom and marker", async () => {
     const { headroomLabel, quantMarker } = await import("../../src/component/dialog-localcode-model")
-    expect(headroomLabel({ fit: "fits", comfortable: true, free_gb: 14.2 })).toBe("leaves ~14.2 GB free")
-    expect(headroomLabel({ fit: "fits", comfortable: false, free_gb: 3.1 })).toBe("tight: ~3.1 GB free")
+    expect(headroomLabel({ fit: "fits", comfortable: true, free_gb: 14.2 })).toBe("~14.2 GB")
+    expect(headroomLabel({ fit: "fits", comfortable: false, free_gb: 3.1 })).toBe("~3.1 GB tight")
     expect(headroomLabel({ fit: "too_big", comfortable: false, free_gb: 0 })).toBe("")
     expect(quantMarker({ recommended: true }, true)).toBe(" ★")
     expect(quantMarker({ recommended: false }, true)).toBe(" max")

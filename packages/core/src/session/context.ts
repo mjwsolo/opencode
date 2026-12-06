@@ -167,11 +167,10 @@ const layer = Layer.effect(
           CodeModeInstructions.make(loaded.tools.codeModeCatalog),
           loaded.mcp,
           loaded.references,
-          // Skills are always listed: their one-line descriptions are how the model finds them, and
-          // hiding them left bundled and imported skills unused. Project instructions stay opt-in
-          // for a local model (LOCALCODE_CONTEXT=full).
           loaded.skills,
-          ...(LocalContext.fullContext(session.model?.providerID) ? [loaded.discovery] : []),
+          // LOCALCODE.md: the user's own project instructions reach the model in every mode, unless
+          // switched off in Settings (Use project context).
+          ...(LocalContext.projectContextOn() ? [loaded.discovery] : []),
           loaded.builtins,
           loaded.entries,
         ]),

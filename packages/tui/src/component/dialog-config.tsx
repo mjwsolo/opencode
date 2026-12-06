@@ -5,6 +5,10 @@ import { useDialog, type DialogContext } from "../ui/dialog"
 import { DialogSelect, DialogSelectChoice } from "../ui/dialog-select"
 import { useToast } from "../ui/toast"
 import { DialogThemeList } from "./dialog-theme-list"
+import { DialogProjectContext } from "./dialog-project-context"
+import { loadProjectContext } from "../util/project-context"
+import { useData } from "../context/data"
+import { postJSON } from "../util/localcode"
 
 type Setting = {
   title: string
@@ -22,6 +26,13 @@ type Setting = {
   keywords?: readonly string[]
   /** Under the "new-designs" experiment, enter opens this picker instead of cycling. ←/→ still cycle. */
   open?: (dialog: DialogContext) => void
+  /** A row that opens a screen rather than holding a value (e.g. Project context): enter or a click runs it. */
+  action?: (context: {
+    dialog: DialogContext
+    directory: string
+    fail: (message: string) => void
+    notify: (message: string) => void
+  }) => void
 }
 
 export const settings: Setting[] = [
@@ -88,11 +99,21 @@ export const settings: Setting[] = [
   {
     title: "Thinking",
     category: "Session",
+    path: ["session", "reasoning"],
+    description: "Let models that can reason think before answering: slower, sometimes better answers",
+    default: "off",
+    values: ["off", "on"],
+    keywords: ["reasoning", "thinking", "chain of thought", "think"],
+  },
+  {
+    title: "Reasoning shown",
+    category: "Session",
     path: ["session", "thinking"],
-    description: "Whether model thinking is shown in the chat",
+    description: "Collapsed to one line you can open, or in full",
     default: "hide",
     values: ["hide", "show"],
-    keywords: ["reasoning", "chain of thought"],
+    labels: ["collapsed", "in full"],
+    keywords: ["reasoning", "thinking", "chain of thought", "expand", "collapse"],
   },
   {
     title: "Markdown",
@@ -390,6 +411,60 @@ export const settings: Setting[] = [
     keywords: ["selection", "clipboard"],
   },
   {
+    title: "Use project context",
+    category: "Session",
+    path: ["session", "project_context"],
+    description: "Send this project's LOCALCODE.md to the model with every request",
+    default: true,
+    values: [false, true],
+    labels: ["off", "on"],
+    keywords: ["localcode.md", "agents.md", "claude.md", "instructions", "rules", "project", "context"],
+  },
+  {
+    title: "Project context",
+    category: "Session",
+    path: ["localcode", "project_context"],
+    description: "LOCALCODE.md: instructions the agent reads in this project",
+    default: "",
+    keywords: ["localcode.md", "agents.md", "claude.md", "instructions", "rules", "project", "context", "memory"],
+    action: ({ dialog, directory, fail }) =>
+      void loadProjectContext(directory).then(
+        (document) => dialog.replace(() => <DialogProjectContext document={document} />),
+        (error) => fail(`Could not open LOCALCODE.md: ${String(error)}`),
+      ),
+  },
+  {
+    title: "Create a support report",
+    category: "Session",
+    path: ["localcode", "support_report"],
+    description: "Saves a report to your Desktop to send the LocalCode team: no chats or code; keys, names and addresses removed",
+    default: "",
+    keywords: ["support", "bug", "report", "diagnostics", "doctor", "logs", "help", "issue", "problem"],
+    action: ({ fail, notify }) =>
+      void postJSON<{ path: string; display: string }>("/support/report", {}).then(
+        (res) => {
+          notify(`Support report saved to ${res.display}. Read it, then attach it to an issue or send it.`)
+          // Show it in Finder so it is one drag away from an email or an issue.
+          try {
+            Bun.spawn(["/usr/bin/open", "-R", res.path], { stdout: "ignore", stderr: "ignore" })
+          } catch {
+            // The toast already says where it is.
+          }
+        },
+        (error) => fail(`Could not create the report: ${error instanceof Error ? error.message : String(error)}`),
+      ),
+  },
+  {
+    title: "Experimental features",
+    category: "Experimental",
+    path: ["experimental", "enabled"],
+    description: "Features still being tested, such as remote control from your phone (/remote). They may change.",
+    default: false,
+    values: [false, true],
+    labels: ["off", "on"],
+    keywords: ["experimental", "labs", "beta", "remote", "phone", "iphone", "preview"],
+  },
+  {
     title: "Developer tools",
     category: "Debug",
     path: ["debug", "devtools"],
@@ -411,6 +486,14 @@ export function DialogConfig(props: { current?: string }) {
   const dialog = useDialog()
   const toast = useToast()
   const themes = useThemes()
+  // The project folder for action rows; outside a data provider (isolated tests) the launch folder is used.
+  const data = (() => {
+    try {
+      return useData()
+    } catch {
+      return undefined
+    }
+  })()
   const current = Math.max(
     0,
     settings.findIndex((setting) => settingID(setting) === props.current),
@@ -431,6 +514,7 @@ export function DialogConfig(props: { current?: string }) {
       ? Object.keys(themes.all()).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }))
       : setting.values
   const display = (setting: Setting) => {
+    if (setting.action) return "edit"
     const current = value(setting)
     if (setting.format) return setting.format(current)
     const index = setting.values?.indexOf(current)
@@ -455,6 +539,7 @@ export function DialogConfig(props: { current?: string }) {
   async function change(direction: number, index = selected()) {
     if (saving()) return
     const setting = settings[index]
+    if (setting.action) return
     const current = value(setting)
     const choices = values(setting)
     const next = choices
@@ -488,11 +573,20 @@ export function DialogConfig(props: { current?: string }) {
       filterThreshold={0.7}
       onMove={(option) => setSelected(option.value)}
       onSelect={(option) => {
+        const action = settings[option.value].action
+        if (action)
+          return action({
+            dialog,
+            directory: data?.location.info()?.project.directory || data?.location.default().directory || process.cwd(),
+            fail: (message) => toast.show({ variant: "error", message }),
+            notify: (message) => toast.show({ variant: "success", message, duration: 10000 }),
+          })
         const open = settings[option.value].open
         if (newDesigns() && open) return open(dialog)
         void change(1, option.value)
       }}
-      footerHints={newDesigns() ? [] : [{ title: "change", label: "←/→" }]}
+      // No hint row: enter or a click changes a setting, and ←/→ still step through its values.
+      footerHints={[]}
       bindings={[
         {
           bind: "left",

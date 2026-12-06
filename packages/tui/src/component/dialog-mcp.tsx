@@ -13,15 +13,13 @@ import { DialogIntegration } from "./dialog-integration"
 import { useLocation } from "../context/location"
 import { setEnabled, userConfigFile } from "../util/mcp-config"
 import { DialogImport } from "./localcode-import"
-import { DialogMarketplace } from "./localcode-marketplace"
+import { armStepBack, stepBack } from "../util/step-back"
 
 export const MCP_HINT = "Add your own: localcode mcp add <name> -- <command>"
 
 /** The last row of /mcps: bring servers over from other agents (opens the /import dialog). */
 export const IMPORT_ROW = "__import__"
 export const IMPORT_TITLE = "+ Import from Claude Code, Codex or Cursor"
-export const BROWSE_ROW = "__browse__"
-export const BROWSE_TITLE = "+ Browse the marketplace"
 
 function statusError(status: McpServer["status"]) {
   if (status.status === "failed" || status.status === "needs_auth") return status.error
@@ -80,7 +78,8 @@ export function DialogMcp(props: { initialServer?: string; details?: boolean } =
 
   const options = createMemo(() => {
     const loadingMcp = loading()
-    const importRow = { value: IMPORT_ROW, title: IMPORT_TITLE, description: "", footer: <></>, footerColor: theme.text.muted }
+    // The import row sits one line below the servers (a blank category heading).
+    const importRow = { value: IMPORT_ROW, title: IMPORT_TITLE, description: "", category: " ", footer: <></>, footerColor: theme.text.muted }
     return [...servers().map((server) => {
       const pending = loadingMcp.has(server.name) || server.status.status === "pending"
       return {
@@ -90,7 +89,7 @@ export function DialogMcp(props: { initialServer?: string; details?: boolean } =
         footer: <Status status={server.status} loading={pending} />,
         footerColor: pending ? theme.text.muted : statusColor(server.status),
       }
-    }), { value: BROWSE_ROW, title: BROWSE_TITLE, description: "", footer: <></>, footerColor: theme.text.muted }, importRow]
+    }), importRow]
   })
 
   const focusedServer = createMemo(() => servers().find((server) => server.name === focused()))
@@ -103,20 +102,10 @@ export function DialogMcp(props: { initialServer?: string; details?: boolean } =
     return "connect"
   })
 
-  const focusedError = createMemo(() => {
-    const server = focusedServer()
-    // Enter starts sign-in for auth-gated integrations instead of showing the auth reason
-    if (server?.status.status === "needs_auth" && server.integrationID) return undefined
-    return server ? statusError(server.status) : undefined
-  })
-
   const select = (name: string | undefined) => {
-    if (name === BROWSE_ROW) {
-      dialog.replace(() => <DialogMarketplace />)
-      return
-    }
     if (name === IMPORT_ROW) {
-      dialog.replace(() => <DialogImport />)
+      armStepBack()
+      dialog.replace(() => <DialogImport kind="mcp" />, stepBack(() => dialog.replace(() => <DialogMcp />), () => dialog.stack.length > 0))
       return
     }
     const server = servers().find((entry) => entry.name === name)
@@ -183,8 +172,10 @@ export function DialogMcp(props: { initialServer?: string; details?: boolean } =
               focusTarget={props.initialServer}
               onMove={(option) => setFocused(option.value as string)}
               onSelect={(option) => select(option.value as string)}
-              actions={[
+              // Space connects or disconnects the highlighted server; no key-hint row (a plain list needs no legend).
+              actions={!focusedServer() ? [] : [
                 {
+                  silent: true,
                   title: toggleTitle(),
                   command: "dialog.mcp.toggle",
                   onTrigger: (option) => {
@@ -193,13 +184,9 @@ export function DialogMcp(props: { initialServer?: string; details?: boolean } =
                   },
                 },
               ]}
-              footerHints={focusedError() ? [{ title: "view error", label: "enter", group: "primary" }] : []}
+              footerHints={[]}
             />
-            <box paddingLeft={4} paddingRight={4} paddingBottom={1}>
-              <text fg={theme.text.muted} wrapMode="word">
-                {MCP_HINT}
-              </text>
-            </box>
+
           </>
         }
       >

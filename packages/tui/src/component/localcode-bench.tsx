@@ -81,13 +81,13 @@ export function benchCharts(report: BenchReport, compare: CompareRow[]) {
     if (rows.length < 2) return []
     return [
       { title: "Generation tok/s", lines: chartLines(Object.entries(report.sizes).map(([k, v]) => ({ label: `${Math.round(Number(k) / 1024)}K prompt`, value: v.gen_tps, current: true }))) },
-      { title: "Prompt tok/s", lines: chartLines(Object.entries(report.sizes).map(([k, v]) => ({ label: `${Math.round(Number(k) / 1024)}K prompt`, value: v.prefill_tps, current: true })), 24, 0) },
+      { title: "Prompt tok/s", lines: chartLines(Object.entries(report.sizes).map(([k, v]) => ({ label: `${Math.round(Number(k) / 1024)}K prompt`, value: v.prefill_tps, current: true })), 16, 0) },
     ]
   }
   const me = { label: `${label(report.model)} (now)`, current: true }
   return [
     { title: "Generation tok/s (1K prompt)", lines: chartLines([{ ...me, value: s1k?.gen_tps }, ...others.map((r) => ({ label: label(r.model), value: r.gen_1k }))]) },
-    { title: "Prompt tok/s (1K prompt)", lines: chartLines([{ ...me, value: s1k?.prefill_tps }, ...others.map((r) => ({ label: label(r.model), value: r.prefill_1k }))], 24, 0) },
+    { title: "Prompt tok/s (1K prompt)", lines: chartLines([{ ...me, value: s1k?.prefill_tps }, ...others.map((r) => ({ label: label(r.model), value: r.prefill_1k }))], 16, 0) },
   ]
 }
 
@@ -135,7 +135,7 @@ function BenchRunning(props: { model: string; onEnd: (s: Running) => void; ended
   const total = () => st().total ?? 0
   return (
     <DialogLayout
-      header={<DialogHeader title={`Benchmarking ${props.model}`} closeLabel="esc: cancel" />}
+      header={<DialogHeader title={`Benchmarking ${props.model}`} />}
       footer={{ actions: { secondary: [] } }}
       legacyFooter={<box />}
     >
@@ -213,10 +213,57 @@ function BenchResult(props: { report: BenchReport; power?: string | null; compar
   )
 }
 
-function BenchHistory(props: { runs: HistoryRun[]; sort: "date" | "gen"; toast: Toast; model?: string }) {
+// One saved run in full: what the history row only summarises.
+function BenchRunDetail(props: { run: HistoryRun; onBack: () => void }) {
+  const theme = useTheme().surface("dialog")
+  Keymap.createLayer(() => ({
+    mode: "modal",
+    commands: [{ bind: "return", title: "Back", group: "Dialog", run: props.onBack }],
+  }))
+  const r = props.run
+  const num = (v: number | null, digits = 1) => (v == null ? "-" : v.toFixed(digits))
+  const cell = (v: string, w: number) => v.padEnd(w)
+  return (
+    <DialogLayout
+      header={<DialogHeader title={r.display || r.model} />}
+      footer={{ actions: { primary: [{ title: "back", key: "enter", onTrigger: props.onBack }] } }}
+      legacyFooter={<box />}
+    >
+      <text fg={theme.text.muted}>
+        {[r.date.replace("T", " ").slice(0, 16), r.quant, r.machine, `LocalCode ${r.version}`, r.on_battery ? "on battery" : ""]
+          .filter(Boolean)
+          .join(" · ")}
+      </text>
+      <text fg={theme.text.muted}>{["Prompt", "Prompt tok/s", "Gen tok/s"].map((h) => cell(h, 14)).join("")}</text>
+      <text fg={theme.text.base}>
+        {cell("1K", 14)}
+        {cell(num(r.prefill_1k, 0), 14)}
+        {cell(num(r.gen_1k), 14)}
+      </text>
+      <text fg={theme.text.base}>
+        {cell("8K", 14)}
+        {cell(num(r.prefill_8k, 0), 14)}
+        {cell(num(r.gen_8k), 14)}
+      </text>
+      <text fg={theme.text.muted}>
+        First token {r.ttft_s == null ? "-" : `${r.ttft_s.toFixed(2)} s`} · Memory{" "}
+        {r.peak_memory_mb == null ? "-" : `${(r.peak_memory_mb / 1024).toFixed(1)} GB`}
+      </text>
+      <For each={[...r.warnings, ...(r.throttled ? ["the Mac was throttling during this run"] : [])]}>
+        {(w) => (
+          <text fg={theme.text.muted} wrapMode="word">
+            {w.charAt(0).toUpperCase() + w.slice(1)}
+          </text>
+        )}
+      </For>
+    </DialogLayout>
+  )
+}
+
+function BenchHistory(props: { runs: HistoryRun[]; toast: Toast; model?: string }) {
   const dialog = useDialog()
-  const reopen = (sort: "date" | "gen" = props.sort) => void showHistory(dialog, props.toast, sort, props.model)
-  const rows = () => sortHistory(props.runs, props.sort)
+  const reopen = () => void showHistory(dialog, props.toast, props.model)
+  const rows = () => sortHistory(props.runs, "date")
   return (
     <DialogSelect
       title="Past benchmarks"
@@ -224,16 +271,13 @@ function BenchHistory(props: { runs: HistoryRun[]; sort: "date" | "gen"; toast: 
         value: r.id,
         title: historyLine(r),
         description: r.machine ? `${r.machine} · LocalCode ${r.version}` : `LocalCode ${r.version}`,
+        onSelect: () =>
+          dialog.replace(() => (
+            <BenchRunDetail run={r} onBack={() => dialog.replace(() => <BenchHistory {...props} />)} />
+          )),
       }))}
       emptyView={<text>No saved results yet.</text>}
       actions={[
-        {
-          title: props.sort === "date" ? "sort by speed" : "sort by date",
-          command: "dialog.bench.sort",
-          bind: "ctrl+s",
-          selection: "none",
-          onTrigger: () => reopen(props.sort === "date" ? "gen" : "date"),
-        },
         {
           title: "delete",
           command: "dialog.bench.delete",
@@ -258,10 +302,10 @@ function BenchHistory(props: { runs: HistoryRun[]; sort: "date" | "gen"; toast: 
   )
 }
 
-async function showHistory(dialog: DialogContext, toast: Toast, sort: "date" | "gen" = "date", model?: string) {
+async function showHistory(dialog: DialogContext, toast: Toast, model?: string) {
   try {
     const res = await getJSON<{ runs: HistoryRun[] }>("/bench/history")
-    dialog.replace(() => <BenchHistory runs={res.runs} sort={sort} toast={toast} model={model} />)
+    dialog.replace(() => <BenchHistory runs={res.runs} toast={toast} model={model} />)
   } catch (e) {
     dialog.replace(() => <DialogAlert title="Benchmark" message={e instanceof Error ? e.message : String(e)} />)
   }
@@ -345,7 +389,7 @@ export async function runBench(dialog: DialogContext, toast: Toast, model?: stri
         { value: "run", title: `Run benchmark on ${name}` },
         { value: "history", title: "View past results", description: `${history.runs.length} saved` },
       ]}
-      onSelect={(o) => (o.value === "run" ? void startBench(dialog, toast, name) : void showHistory(dialog, toast, "date", name))}
+      onSelect={(o) => (o.value === "run" ? void startBench(dialog, toast, name) : void showHistory(dialog, toast, name))}
     />
   ))
 }

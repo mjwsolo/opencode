@@ -34,6 +34,8 @@ import { sessionTabTitle } from "./tab-title"
 import { SessionTabAvatarView } from "@/shell/layout/session-tab-avatar"
 import { useSessionTabAvatarState } from "@/shell/layout/project-avatar-state"
 import { ActivityRing } from "@opencode/ui/activity-ring"
+import { Mark } from "@opencode/ui/logo"
+import { useTheme } from "@opencode/ui/theme/context"
 import { RecentlyClosedTabsMenu } from "./recently-closed-tabs-menu"
 import { useSettingsDialog } from "@/settings/command"
 import { TitlebarItems, useTitlebarItems } from "@/runtime/plugin/titlebar-items"
@@ -600,6 +602,11 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                 <Show
                   when={!mobile()}
                   fallback={
+                    <>
+                    {/* LocalCode: the house mark stays on screen on the phone, where there is no window chrome. */}
+                    <span data-slot="mobile-brand" role="img" aria-label="LocalCode" class="flex size-7 shrink-0 items-center justify-center">
+                      <Mark class="size-[18px]" />
+                    </span>
                     <MobileDrawer
                       open={selectMobileTabsOpen(mobileTabsState())}
                       onOpenChange={(open) => dispatchMobileTabs({ type: "drawer.changed", open })}
@@ -706,23 +713,14 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                                 <Icon name="settings-gear" size="small" />
                                 {language.t("sidebar.settings")}
                               </button>
-                              <button
-                                type="button"
-                                data-action="mobile-tabs-help"
-                                class="flex h-7 shrink-0 items-center gap-2 rounded-[6px] px-2 text-[13px] leading-4 text-v2-text-text-faint hover:bg-v2-background-bg-layer-02 focus-visible:outline-none focus-visible:bg-v2-background-bg-layer-02"
-                                onClick={() => {
-                                  closeMobileTabs()
-                                  platform.openExternal("https://opencode.ai/desktop-feedback")
-                                }}
-                              >
-                                <Icon name="help" size="small" />
-                                {language.t("sidebar.help")}
-                              </button>
+                              {/* LocalCode: no Help link (upstream's opened OpenCode's feedback page). */}
                             </div>
                           </div>
                         </div>
                       </MobileDrawerContent>
                     </MobileDrawer>
+                    <MobileSchemeToggle />
+                    </>
                   }
                 >
                   <Show
@@ -850,5 +848,30 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
         </Match>
       </Switch>
     </header>
+  )
+}
+
+// LocalCode: one tap between light and dark on the phone. Settings keeps the "match the system" choice.
+function MobileSchemeToggle() {
+  const theme = useTheme()
+  const dark = () => theme.mode() === "dark"
+  return (
+    <button
+      type="button"
+      data-action="mobile-scheme-toggle"
+      class="flex size-7 shrink-0 items-center justify-center rounded-[6px] text-v2-text-text-muted focus-visible:outline-none [app-region:no-drag]"
+      aria-label={dark() ? "Switch to light mode" : "Switch to dark mode"}
+      onClick={() => theme.setColorScheme(dark() ? "light" : "dark")}
+    >
+      <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+        <Show
+          when={dark()}
+          fallback={<path d="M16.5 12.2A6.75 6.75 0 0 1 7.8 3.5a6.75 6.75 0 1 0 8.7 8.7Z" stroke-linejoin="round" />}
+        >
+          <circle cx="10" cy="10" r="3.25" />
+          <path d="M10 2v1.75M10 16.25V18M2 10h1.75M16.25 10H18M4.35 4.35l1.24 1.24M14.41 14.41l1.24 1.24M4.35 15.65l1.24-1.24M14.41 5.59l1.24-1.24" />
+        </Show>
+      </svg>
+    </button>
   )
 }

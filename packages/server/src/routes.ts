@@ -146,7 +146,9 @@ function makeRoutes<AuthError, AuthServices>(
         content: options.config?.content,
       }),
     ),
-    InstructionDiscovery.node.replace(InstructionDiscovery.configured({ project: options.config?.project })),
+    // LocalCode: LOCALCODE.md is text the user wrote for the agent, not code, so it is read in every project.
+    // The project switch keeps guarding project config and plugins, which can run code.
+    InstructionDiscovery.node.replace(InstructionDiscovery.configured({})),
     ShellSelect.node.replace(ShellSelect.configured({ gitbash: options.windows?.gitbash })),
     Mcp.node.replace(
       Mcp.configured({

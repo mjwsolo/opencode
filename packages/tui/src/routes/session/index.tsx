@@ -107,8 +107,6 @@ import {
   type SessionRow,
 } from "./rows"
 import { switchLabel } from "../../util/model"
-import { controlUrl } from "../../util/localcode"
-import { formatStepSpeed, stepSpeed } from "../../util/localcode-speed"
 import { findMessageBoundary, messageNavigationSlack } from "./message-navigation"
 import { stringWidth } from "../../util/string-width"
 import { useArgs } from "../../context/args"
@@ -242,6 +240,16 @@ export function Session(props: {
   const renderer = useRenderer()
   const dimensions = useTerminalDimensions()
   const thinkingMode = createMemo<ThinkingMode>(() => config.session?.thinking ?? "hide")
+  // LocalCode: Settings > Thinking (off by default) decides whether a model that can reason does so, for whichever
+  // model is selected; switching models applies it again. Reasoning stays collapsed unless "Reasoning shown" says so.
+  createEffect(() => {
+    const on = (config.session?.reasoning ?? "off") === "on"
+    if (!local.model.variant.list().includes("thinking")) return
+    const current = local.model.variant.current()
+    // Off is the model's default (thinking is off unless asked for), so it clears the variant: no "· none" anywhere.
+    if (on && current !== "thinking") local.model.variant.set("thinking")
+    else if (!on && current === "thinking") local.model.variant.set(undefined)
+  })
   const showScrollbar = createMemo(() => config.session?.scrollbar ?? false)
   const markdownMode = createMemo(() => config.session?.markdown ?? "rendered")
   const diffWrapMode = createMemo(() => config.diffs?.wrap ?? "word")
@@ -931,6 +939,7 @@ export function Session(props: {
   const baseCommands = createMemo(() => [
     {
       title: "Rename session",
+      description: "Type the new name after /rename, or leave it empty to name it from the chat",
       id: "session.rename",
       group: "Session",
       slash: { name: "rename", arguments: true as const },
@@ -1040,7 +1049,7 @@ export function Session(props: {
           setDisplay(on ? "hide" : "show")
           toast.show({
             variant: "info",
-            message: on ? "Thinking off" : "Thinking on — slower, shows reasoning",
+            message: on ? "Thinking off" : "Thinking on: slower, shows reasoning",
             duration: 2500,
           })
           dialog.clear()
@@ -1896,10 +1905,13 @@ function AssistantFooter(props: { message: SessionMessageAssistant }) {
     turnDuration(props.message, messages(), ctx.messageIndex(props.message.id), ctx.legacyTurns()),
   )
   const interrupted = createMemo(() => props.message.error?.message === "Step interrupted")
-  // Local sessions only: the speed of this reply, from the step's own token counts and timestamps.
-  const speed = createMemo(() =>
-    controlUrl() && config.data.session?.tps !== false ? formatStepSpeed(stepSpeed(props.message)) : undefined,
-  )
+  // How many tokens this reply used (prompt, cached prompt and output together). The speed details are in /bench.
+  const speed = createMemo(() => {
+    const t = props.message.tokens
+    if (!t || config.data.session?.tps === false) return undefined
+    const total = t.input + t.output + t.reasoning + t.cache.read + t.cache.write
+    return total > 0 ? `${total.toLocaleString("en-US")} tokens` : undefined
+  })
   return (
     <>
       <Show when={props.message.error && !interrupted() && !props.message.retry}>
@@ -1945,7 +1957,7 @@ function SessionSwitchMessageV2(props: { message: SessionMessageInfo }) {
     return ""
   }
   return (
-    <box paddingLeft={3}>
+    <box paddingLeft={3} visible={text() !== ""}>
       <text fg={theme.text.muted}>{text()}</text>
     </box>
   )

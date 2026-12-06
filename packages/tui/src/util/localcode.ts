@@ -127,7 +127,6 @@ export function supervisorLine() {
   if (st.state === "error") return `Model error: ${st.detail ?? "unknown"}`
   const dl = backgroundDownload(st)
   if (dl) return `Downloading ${dl.model} ${downloadProgress(dl)}${st.current ? " · you can keep working" : ""}`
-  if (!st.current) return "No model loaded · /models"
   return undefined
 }
 

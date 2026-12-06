@@ -2,11 +2,12 @@ export * as RemoteAccess from "./remote-access"
 
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
-import { chmodSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import http from "node:http"
 import type { AddressInfo, Socket } from "node:net"
 import os from "node:os"
 import path from "node:path"
+import { Tailscale } from "./tailscale"
 
 // LocalCode's phone access ("/remote"). Security model, layer by layer:
 //
@@ -28,8 +29,12 @@ import path from "node:path"
 // 5. The private server keeps its own password, which never leaves this process: the proxy adds it upstream.
 // 6. Requests: Host allow-list (DNS rebinding), origin-form paths only, checks on the decoded case-folded path,
 //    Fetch Metadata and Origin on top of SameSite (CSRF), hop-by-hop and forwarding headers dropped, websocket
-//    upgrades, CONNECT and absolute-form targets refused. Endpoints that would outlive a sign-out or reach past the
-//    session are closed to phones: minting server pairing codes, debug, credential/plugin/MCP/integration/config writes.
+//    upgrades, CONNECT and absolute-form targets refused. Pairing (minting codes), debug dumps, credentials, plugin
+//    installs and free-form MCP/config/integration writes are closed to phones.
+// What a paired phone can do: everything the owner can do in LocalCode, by design, including running commands and
+// writing files through the agent and the terminal. A paired phone is the owner. Signing it out ends its access; it
+// does not undo what was done while it was paired. That is why /remote is an experimental feature, off until the
+// owner switches it on, and why every pairing needs the six digits typed on this Mac.
 // 7. Responses: the server's Content-Security-Policy is only ever tightened, never loosened: fetches, images, fonts and
 //    workers are limited to this Mac (blocking the web app's background requests to third parties), and stricter
 //    upstream directives such as the `sandbox` on agent-written pages are kept. No upstream cookies or auth
@@ -61,7 +66,7 @@ export type State = {
   readonly devices: ReadonlyArray<Device>
   readonly requests: ReadonlyArray<PairingRequest>
   /** Why sharing cannot start, when it cannot. */
-  readonly problem?: "no-tailscale" | "no-tailscale-cli"
+  readonly problem?: "no-tailscale" | "no-tailscale-cli" | "network-overlap"
 }
 
 export type StoredDevice = Device & {
@@ -73,7 +78,8 @@ export type StoredDevice = Device & {
 export type DeviceStore = {
   /** undefined when the store could not be read (locked keychain, timeout): never treated as "no devices". */
   readonly load: () => StoredDevice[] | undefined
-  readonly save: (list: ReadonlyArray<StoredDevice>) => void
+  /** false when the write did not land; the store is then not trusted for reads either. */
+  readonly save: (list: ReadonlyArray<StoredDevice>) => boolean | void
 }
 
 const PREFERRED_PORT = 4097
@@ -153,14 +159,14 @@ const LOCKED_DIRECTIVES: Record<string, string> = {
   "form-action": "'self'",
 }
 
-// Endpoints a phone never reaches, on the canonical path. Each either outlives a sign-out (minting server pairing codes
-// or credentials), reaches past the session into the host (debug dumps, plugin installs, MCP servers that run commands,
-// integration connect commands), or loosens LocalCode itself (config). Reads stay open so the app can show them.
+// Endpoints a phone never reaches, on the canonical path: minting pairing codes, debug dumps, credentials, plugin
+// installs, adding MCP servers or integrations with free-form commands, and config writes. They keep the phone to what
+// LocalCode's own screens offer; they are not a sandbox (a paired phone can run commands through the agent, as the
+// owner can). Reads stay open so the app can show them.
 const BLOCKED_ANY_METHOD = [
   /^\/auth(\/|$)/,
   /^\/api\/pair(\/|$)/,
   /^\/api\/debug(\/|$)/,
-  /^\/api\/rpc(\/|$)/,
   /^\/api\/experimental\/persistent-pty\/handoff$/,
 ]
 const BLOCKED_WRITES = [
@@ -171,7 +177,7 @@ const BLOCKED_WRITES = [
   /^\/api\/experimental\/integration(\/|$)/,
   /^\/api\/experimental\/config(\/|$)/,
   /^\/api\/config(\/|$)/,
-  // Scheduled runs and saved permission rules outlive a sign-out; environment changes and imports reach past it.
+  // Scheduled runs, saved permission rules, environment changes and session imports: not part of the phone's screens.
   /^\/api\/experimental\/schedule(\/|$)/,
   /^\/api\/permission\/saved(\/|$)/,
   /^\/api\/session\/[^/]+\/environment$/,
@@ -179,6 +185,53 @@ const BLOCKED_WRITES = [
 ]
 // Connecting or disconnecting an MCP server that is already configured is a normal action from the phone.
 const ALLOWED_WRITES = [/^\/api\/experimental\/mcp\/[^/]+\/(connect|disconnect)$/]
+
+// LocalCode's model manager (the launcher's supervisor) behind /localcode/: models, image support, benchmarks and
+// importing MCP servers and skills already on this Mac. Never its port, models folder or voice. The phone never sees the supervisor's token.
+// The model server's status, start, stop and API port (/server) too; its API key never leaves the Mac.
+const CONTROL_GET =
+  /^\/localcode\/(status|catalog|quants|progress|bench|bench\/history|import\/detect|server)$/
+const CONTROL_POST =
+  /^\/localcode\/(select|cancel|vision\/install|bench|bench\/cancel|bench\/history\/delete|import\/apply|server\/start|server\/stop|server\/port|support\/report)$/
+const CONTROL_BODY_LIMIT = 16 * 1024
+
+/** The session switches the phone can read and change, as /permissions and /skills do on the Mac. */
+export type PhoneSettings = {
+  readonly sandbox: boolean
+  readonly sandbox_network: boolean
+  readonly permissions: "prompt" | "autoaccept"
+  readonly disabled_skills: ReadonlyArray<string>
+}
+
+/** A phone's change to the session switches, or undefined when it is not exactly that shape. */
+export function settingsChange(body: unknown): Partial<PhoneSettings> | undefined {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return undefined
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(body)) {
+    if ((key === "sandbox" || key === "sandbox_network") && typeof value === "boolean") out[key] = value
+    else if (key === "permissions" && (value === "prompt" || value === "autoaccept")) out[key] = value
+    else if (
+      key === "disabled_skills" &&
+      Array.isArray(value) &&
+      value.length <= 500 &&
+      value.every((item) => typeof item === "string" && /^[A-Za-z0-9._:-]{1,128}$/.test(item))
+    )
+      out[key] = [...new Set(value as string[])]
+    else return undefined
+  }
+  return Object.keys(out).length ? (out as Partial<PhoneSettings>) : undefined
+}
+
+/** The supervisor path a phone request maps to, or undefined when it is not one LocalCode offers the phone. */
+export function controlRoute(canonical: string, method: string, query: string) {
+  const allowed = method === "GET" ? CONTROL_GET : method === "POST" ? CONTROL_POST : undefined
+  if (!allowed?.test(canonical)) return undefined
+  const path = canonical.slice("/localcode".length)
+  if (path !== "/quants") return path
+  // The one query LocalCode reads: which model family's versions to list.
+  const group = new URLSearchParams(query).get("group") ?? ""
+  return /^[A-Za-z0-9._-]{1,80}$/.test(group) ? `${path}?group=${encodeURIComponent(group)}` : undefined
+}
 
 export function blockedRoute(canonical: string, method: string) {
   if (BLOCKED_ANY_METHOD.some((rule) => rule.test(canonical))) return true
@@ -219,6 +272,10 @@ export function make(input: {
   readonly authorization?: string
   /** Tests only. */
   readonly store?: DeviceStore
+  /** Tests only: whether another network on this Mac uses Tailscale's address range. */
+  readonly overlap?: () => boolean
+  /** Tests only: where the last "sign out every device" time is kept, apart from the device list. */
+  readonly signOuts?: { readonly load: () => number; readonly save: (at: number) => boolean }
   readonly discover?: () => ReadonlyArray<Address>
   readonly verifyPeer?: (address: string) => Promise<boolean>
   readonly tailscaleAvailable?: () => boolean
@@ -226,17 +283,32 @@ export function make(input: {
   readonly now?: () => number
   readonly isLocal?: (address: string) => boolean
   readonly lock?: <T>(fn: () => T) => T
+  readonly log?: (line: string) => void
+  /** LocalCode's supervisor, when the launcher started this UI: its loopback URL and control token. */
+  readonly control?: { readonly url: string; readonly token: string }
+  /** The Mac's session switches (/permissions, /skills), read and written through LocalCode's own settings file. */
+  readonly settings?: {
+    readonly get: () => Promise<PhoneSettings>
+    readonly set: (change: Partial<PhoneSettings>) => Promise<PhoneSettings>
+  }
 }) {
+  const log = input.log ?? auditLog
   const withLock = input.lock ?? fileLock
   const isLocal = input.isLocal ?? ((address: string) => localAddresses().has(address))
   const now = input.now ?? Date.now
   const upstream = new URL(input.target)
+  let currentSession: string | undefined
   const store = input.store ?? deviceStore()
   const discover = input.discover ?? addresses
   const verifyPeer = input.verifyPeer ?? sameTailscaleUser
-  const tailscaleAvailable = input.tailscaleAvailable ?? (() => tailscaleCLI() !== undefined)
+  const tailscaleAvailable = input.tailscaleAvailable ?? Tailscale.available
   const alert = input.notify ?? notify
-  let devices: StoredDevice[] = (store.load() ?? []).filter((device) => now() - device.lastSeen < DEVICE_IDLE_MS)
+  // "Sign out every device" is also kept as a time in its own file, so a device list that could not be rewritten (a
+  // locked Keychain, a slow `security`) can never bring a signed-out phone back: anything paired before it is refused.
+  const signOuts = input.signOuts ?? signOutFile()
+  let signedOutAt = signOuts.load()
+  const valid = (device: StoredDevice) => now() - device.lastSeen < DEVICE_IDLE_MS && device.created > signedOutAt
+  let devices: StoredDevice[] = (store.load() ?? []).filter(valid)
   
   let lastWrite = now()
   let listeners: http.Server[] = []
@@ -252,6 +324,9 @@ export function make(input: {
   const failures = new Map<string, { count: number; since: number }>()
   const connections = new Map<string, number>()
   let lastRefresh = now()
+  // A store that failed a write cannot be trusted to read back either: from then on this session's own list is the
+  // truth, so a phone is never signed out because the Keychain was unavailable.
+  let storeBroken = false
   // Identity verdicts per peer address: a pass is trusted for 10 minutes, a refusal re-checked after 30 seconds (so a
   // transient tailscale error does not lock a device out, and a refused peer cannot make us spawn whois per packet).
   const peers = new Map<string, { verdict: Promise<boolean>; until: number }>()
@@ -263,7 +338,10 @@ export function make(input: {
     for (const listener of changeListeners) listener()
   }
   // Every write starts from what is stored now, so two LocalCode windows never undo each other's changes.
-  const live = (list: StoredDevice[]) => list.filter((device) => now() - device.lastSeen < DEVICE_IDLE_MS)
+  const live = (list: StoredDevice[]) => {
+    signedOutAt = Math.max(signedOutAt, signOuts.load())
+    return list.filter(valid)
+  }
   // Under a lock shared by every LocalCode window, so a sign-out cannot be undone by another window's write landing after
   // it. When the store cannot be read, the change applies to this window only and nothing is written.
   const write = (change: (stored: StoredDevice[]) => StoredDevice[]) => {
@@ -274,14 +352,17 @@ export function make(input: {
         return
       }
       devices = live(change(stored))
-      store.save(devices)
+      if (store.save(devices) === false) {
+        storeBroken = true
+        log("could not save paired devices; keeping them for this session only")
+      }
     })
     lastWrite = now()
     lastRefresh = now()
   }
   // Another window may have signed devices out; adopt the stored list and cut those devices' connections.
   const refresh = () => {
-    if (now() - lastRefresh < STORE_REFRESH_MS) return
+    if (storeBroken || now() - lastRefresh < STORE_REFRESH_MS) return
     lastRefresh = now()
     const raw = store.load()
     if (raw === undefined) return
@@ -305,18 +386,25 @@ export function make(input: {
   // Of the cookie values presented, exactly one may belong to a device paired from this peer, so a value tossed in from
   // another port on this host cannot sign anyone in. (A page on another port can still overwrite or flood the cookie
   // and sign the phone out until it pairs again; cookies are not isolated by port. That is a nuisance, not a way in.)
+  let lastMiss = ""
   const findDevice = (tokens: ReadonlyArray<string>, peer: string) => {
     refresh()
     const matches = tokens
       .filter((token) => token.length > 0 && token.length <= 128)
       .map((token) => {
         const hash = sha256(token)
-        return devices.find((item) => safeEqual(Buffer.from(item.hash, "hex"), hash))
+        return devices.find((item) => valid(item) && safeEqual(Buffer.from(item.hash, "hex"), hash))
       })
       .filter((device): device is StoredDevice => device !== undefined)
-    if (matches.length !== 1) return undefined
+    if (matches.length !== 1) {
+      lastMiss = tokens.length === 0 ? "no sign-in cookie" : matches.length === 0 ? "unknown sign-in" : "two sign-ins"
+      return undefined
+    }
     const device = matches[0]!
-    if (device.peer !== peer) return undefined
+    if (device.peer !== peer) {
+      lastMiss = "sign-in from another address"
+      return undefined
+    }
     if (now() - device.lastSeen >= DEVICE_IDLE_MS) {
       write((stored) => stored.filter((item) => item.hash !== device.hash))
       return undefined
@@ -329,6 +417,12 @@ export function make(input: {
   }
 
   const respond = (res: http.ServerResponse, status: number, body: string, headers: Record<string, string> = {}) => {
+    // A request the browser already cancelled (a reload, a closed tab) is not an error worth recording.
+    if (status >= 400 && !res.destroyed && !res.socket?.destroyed) {
+      const req = res.req
+      const why = status === 401 && lastMiss ? ` (${lastMiss})` : ""
+      log(`${status} ${req?.method ?? "?"} ${(req?.url ?? "").slice(0, 120)} from ${req ? peerAddress(req.socket) : "?"}${why}`)
+    }
     if (res.headersSent) return void res.destroy()
     res.writeHead(status, {
       ...SECURITY_HEADERS,
@@ -396,7 +490,8 @@ export function make(input: {
     const device: StoredDevice = {
       id: randomBytes(6).toString("hex"),
       name: request.name,
-      created: now(),
+      // Always after the last sign-out, even within the same millisecond.
+      created: Math.max(now(), signedOutAt + 1),
       lastSeen: now(),
       hash: sha256(token).toString("hex"),
       peer: request.address,
@@ -404,11 +499,10 @@ export function make(input: {
     write((stored) => [...stored, device])
     changed()
     respond(res, 303, "", {
-      location: "/",
+      location: "/?open=current",
+      // No Clear-Site-Data here: iPhone WebKit applies it to the cookie set by this same response and signs the phone
+      // straight out. The self-removing service worker below clears anything planted at this origin instead.
       "set-cookie": `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${COOKIE_MAX_AGE}`,
-      // A fresh start for this origin: nothing cached or registered here earlier (by anything that held this address
-      // while sharing was off) carries into the signed-in app.
-      "clear-site-data": '"cache", "storage"',
     })
   }
 
@@ -418,6 +512,7 @@ export function make(input: {
     req.pause()
     void verdict(address).then((ok) => {
       if (!ok) {
+        log(`refused ${req.method} ${(req.url ?? "").slice(0, 120)} from ${address}: not this owner's Tailscale device`)
         req.socket.destroy()
         return
       }
@@ -461,8 +556,14 @@ export function make(input: {
       )
     }
 
+    // The app's icons and manifest are public build files: iOS fetches the Home Screen icon without cookies.
+    const publicAsset =
+      readOnly &&
+      /^\/(favicon\.ico|site\.webmanifest|icons\/[a-z0-9_-]+\/[a-z0-9_.-]+\.(png|ico|svg))$/.test(canonical)
+
+    lastMiss = ""
     const device = findDevice(cookies(req.headers.cookie, COOKIE), peerAddress(req.socket))
-    if (!device)
+    if (!device && !publicAsset)
       return respond(
         res,
         401,
@@ -477,6 +578,29 @@ export function make(input: {
       return respond(res, 403, page("Blocked", "Cross-site request."))
     if (blockedRoute(canonical, method))
       return respond(res, 403, page("Not available from a phone", "Do this in LocalCode on your Mac."))
+    // The chat open on the Mac right now: the phone opens it after pairing and from its Home Screen icon.
+    if (canonical === "/localcode/current" && readOnly) {
+      res.writeHead(200, {
+        ...SECURITY_HEADERS,
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "content-security-policy": "default-src 'none'",
+      })
+      return void res.end(JSON.stringify({ sessionID: currentSession ?? null }))
+    }
+    if (canonical === "/localcode/settings" && input.settings && (readOnly || method === "POST")) {
+      if (device) track(device.id, req.socket)
+      return settingsRoute(req, res, input.settings, readOnly)
+    }
+    if (canonical === "/localcode" || canonical.startsWith("/localcode/")) {
+      const path = controlRoute(canonical, method, query === -1 ? "" : raw.slice(query + 1))
+      if (!path || !input.control) {
+        req.resume()
+        return respond(res, 404, page("Not available from a phone", ""), { connection: "close" })
+      }
+      if (device) track(device.id, req.socket)
+      return controlForward(req, res, input.control, method, path)
+    }
 
     const headers: http.OutgoingHttpHeaders = { ...req.headers }
     for (const name of String(req.headers.connection ?? "").split(",")) delete headers[name.trim().toLowerCase()]
@@ -490,14 +614,139 @@ export function make(input: {
         const out: http.OutgoingHttpHeaders = { ...reply.headers, ...SECURITY_HEADERS }
         for (const name of DROPPED_RESPONSE_HEADERS) delete out[name]
         out["content-security-policy"] = lockPolicy(reply.headers["content-security-policy"] as string | undefined)
+        if ((reply.statusCode ?? 502) >= 400)
+          log(`upstream ${reply.statusCode} ${method} ${raw.slice(0, 120)} from ${peerAddress(req.socket)}`)
         res.writeHead(reply.statusCode ?? 502, out)
         reply.pipe(res)
       },
     )
-    track(device.id, req.socket)
+    if (device) track(device.id, req.socket)
     forward.on("error", () => respond(res, 502, page("LocalCode is not responding", "")))
     res.on("close", () => forward.destroy())
     req.pipe(forward)
+  }
+
+  const settingsRoute = (
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    settings: NonNullable<typeof input.settings>,
+    readOnly: boolean,
+  ) => {
+    const reply = (status: number, body: unknown) => {
+      res.writeHead(status, {
+        ...SECURITY_HEADERS,
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "content-security-policy": "default-src 'none'",
+      })
+      res.end(JSON.stringify(body))
+    }
+    if (readOnly) {
+      req.resume()
+      return void settings.get().then((value) => reply(200, value), () => reply(500, { error: "Could not read settings" }))
+    }
+    const type = String(req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase()
+    if (type !== "application/json") {
+      req.resume()
+      return respond(res, 415, page("Bad request", ""), { connection: "close" })
+    }
+    const chunks: Buffer[] = []
+    let size = 0
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length
+      if (size > CONTROL_BODY_LIMIT) {
+        respond(res, 413, page("Bad request", ""), { connection: "close" })
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on("end", () => {
+      if (size > CONTROL_BODY_LIMIT) return
+      let change: Partial<PhoneSettings> | undefined
+      try {
+        change = settingsChange(JSON.parse(Buffer.concat(chunks).toString("utf8") || "null"))
+      } catch {
+        change = undefined
+      }
+      if (!change) return reply(400, { error: "Unsupported setting" })
+      log(`settings ${Object.entries(change).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join(" ")} from ${peerAddress(req.socket)}`)
+      void settings.set(change).then((value) => reply(200, value), () => reply(500, { error: "Could not save settings" }))
+    })
+    req.resume()
+  }
+
+  // A fresh request to the supervisor: nothing from the phone's headers is copied, the body must be small JSON, and the
+  // token is added here.
+  const controlForward = (
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    control: { readonly url: string; readonly token: string },
+    method: string,
+    path: string,
+  ) => {
+    const target = new URL(control.url)
+    const send = (body?: Buffer) => {
+      const forward = http.request(
+        {
+          host: target.hostname,
+          port: target.port,
+          method,
+          path,
+          headers: {
+            host: target.host,
+            "x-localcode-token": control.token,
+            ...(body ? { "content-type": "application/json", "content-length": String(body.length) } : {}),
+          },
+          timeout: 30_000,
+        },
+        (reply) => {
+          const status = reply.statusCode ?? 502
+          if (method === "POST" || status >= 400) log(`localcode ${status} ${method} ${path} from ${peerAddress(req.socket)}`)
+          res.writeHead(status, {
+            ...SECURITY_HEADERS,
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "no-store",
+            "content-security-policy": "default-src 'none'",
+          })
+          reply.pipe(res)
+        },
+      )
+      forward.on("timeout", () => forward.destroy(new Error("timeout")))
+      forward.on("error", () => respond(res, 502, page("LocalCode is not responding", "")))
+      res.on("close", () => forward.destroy())
+      forward.end(body)
+    }
+    if (method !== "POST") return send()
+    const type = String(req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase()
+    if (type !== "application/json") {
+      req.resume()
+      return respond(res, 415, page("Bad request", ""), { connection: "close" })
+    }
+    const chunks: Buffer[] = []
+    let size = 0
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length
+      if (size > CONTROL_BODY_LIMIT) {
+        respond(res, 413, page("Bad request", ""), { connection: "close" })
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on("end", () => {
+      if (size > CONTROL_BODY_LIMIT) return
+      const body = Buffer.concat(chunks)
+      try {
+        const parsed = JSON.parse(body.length ? body.toString("utf8") : "{}")
+        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not an object")
+      } catch {
+        return respond(res, 400, page("Bad request", ""))
+      }
+      send(body.length ? body : Buffer.from("{}"))
+    })
+    // handle() paused the request until the identity check passed; a data listener alone does not resume it.
+    req.resume()
   }
 
   const track = (id: string, socket: Socket) => {
@@ -529,7 +778,10 @@ export function make(input: {
   const admit = (socket: Socket) => {
     const address = peerAddress(socket)
     const open = (connections.get(address) ?? 0) + 1
-    if (open > MAX_CONNECTIONS_PER_PEER) return void socket.destroy()
+    if (open > MAX_CONNECTIONS_PER_PEER) {
+      log(`dropped a connection from ${address}: over ${MAX_CONNECTIONS_PER_PEER} open`)
+      return void socket.destroy()
+    }
     connections.set(address, open)
     socket.once("close", () => {
       const left = (connections.get(address) ?? 1) - 1
@@ -624,6 +876,10 @@ export function make(input: {
 
   return {
     state: () => (bound ? state() : undefined),
+    /** The chat open on the Mac, so the phone lands in it; undefined on the home screen. */
+    setCurrentSession: (sessionID: string | undefined) => {
+      currentSession = sessionID && /^[A-Za-z0-9_-]{1,128}$/.test(sessionID) ? sessionID : undefined
+    },
     /** Called whenever a device asks to pair or the device list changes. */
     onChange: (listener: () => void) => {
       changeListeners.add(listener)
@@ -638,6 +894,13 @@ export function make(input: {
       if (!tailscaleAvailable()) {
         await stop()
         return state("no-tailscale-cli")
+      }
+      // A Wi-Fi or Ethernet network handing out 100.64/10 addresses (carrier-grade NAT) overlaps Tailscale's range;
+      // macOS would accept packets for the Tailscale address arriving from that network, so a device there could
+      // pose as a Tailscale peer at the network layer. Refuse rather than rely on the remaining checks alone.
+      if ((input.overlap ?? networkOverlap)()) {
+        await stop()
+        return state("network-overlap")
       }
       const same =
         bound !== undefined &&
@@ -684,10 +947,16 @@ export function make(input: {
       pending = pending.filter((item) => item.id !== id)
       changed()
     },
+    /** Signs every device out. False when the sign-out could not be saved, so other windows may still accept them. */
     revoke: () => {
+      // Strictly after every device paired so far, even when two happen in the same millisecond.
+      signedOutAt = Math.max(now(), ...devices.map((device) => device.created))
+      const kept = signOuts.save(signedOutAt)
       write(() => [])
       for (const id of [...sockets.keys()]) cut(id)
+      if (!kept) log("could not save the sign-out time; other LocalCode windows may still accept signed-out devices")
       changed()
+      return kept
     },
     stop,
   }
@@ -713,71 +982,25 @@ export function addresses(): ReadonlyArray<Address> {
   return found.filter((item, index) => found.findIndex((other) => other.host === item.host) === index)
 }
 
+/** True when a network other than Tailscale gives this Mac an address in Tailscale's 100.64/10 range. */
+export function networkOverlap() {
+  if (process.platform !== "darwin") return false
+  return Object.entries(os.networkInterfaces()).some(
+    ([name, entries]) =>
+      !name.startsWith("utun") &&
+      (entries ?? []).some((entry) => !entry.internal && entry.family === "IPv4" && isTailscale(entry.address)),
+  )
+}
+
 export function isTailscale(address: string) {
   const parts = address.split(".").map(Number)
   return parts.length === 4 && parts[0] === 100 && parts[1]! >= 64 && parts[1]! <= 127
 }
 
-const TAILSCALE_CLI = [
-  "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
-  "/opt/homebrew/bin/tailscale",
-  "/usr/local/bin/tailscale",
-  "/usr/bin/tailscale",
-]
-
-// Only a binary owned by root or this user and writable by nobody else, after resolving symlinks: a tailscale planted
-// in a shared directory (e.g. an admin-writable Homebrew bin) could otherwise vouch for any peer.
-function tailscaleCLI() {
-  const uid = process.getuid?.()
-  for (const candidate of TAILSCALE_CLI) {
-    try {
-      const real = realpathSync(candidate)
-      const info = statSync(real)
-      if (!info.isFile()) continue
-      if (info.uid !== 0 && info.uid !== uid) continue
-      if (info.mode & 0o022) continue
-      // Every directory above it must be just as closed, or the file could be swapped.
-      let dir = path.dirname(real)
-      let safe = true
-      while (true) {
-        const parent = statSync(dir)
-        if ((parent.uid !== 0 && parent.uid !== uid) || parent.mode & 0o022) {
-          // A root-owned sticky directory (like /tmp) still lets others create files; never trust those either.
-          safe = false
-          break
-        }
-        const up = path.dirname(dir)
-        if (up === dir) break
-        dir = up
-      }
-      if (safe) return real
-    } catch {}
-  }
-  return undefined
-}
-
-function tailscaleJSON(args: string[]) {
-  const cli = tailscaleCLI()
-  if (!cli) return Promise.reject(new Error("tailscale CLI not found"))
-  return new Promise<any>((resolve, reject) =>
-    execFile(cli, args, { timeout: 5000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
-      if (error) return reject(error)
-      try {
-        resolve(JSON.parse(stdout))
-      } catch (cause) {
-        reject(cause)
-      }
-    }),
-  )
-}
-
 /** True only when the peer at this Tailscale address is signed in as the same Tailscale user as this Mac. */
 export async function sameTailscaleUser(address: string) {
   if (!isTailscale(address)) return false
-  const [status, peer] = await Promise.all([
-    tailscaleJSON(["status", "--json", "--peers=false"]),
-    tailscaleJSON(["whois", "--json", address]),
-  ])
+  const [status, peer] = await Promise.all([Tailscale.rawStatus(false), Tailscale.whois(address)])
   return sameUser(status, peer)
 }
 
@@ -864,10 +1087,11 @@ function page(title: string, body: string, check?: string) {
 body{margin:0;min-height:100dvh;background:var(--bg);color:var(--text);font:17px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;display:flex;flex-direction:column;justify-content:center;padding:max(32px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) max(32px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left))}
 main{max-width:420px;width:100%;margin:0 auto}
 .brand{display:flex;align-items:center;gap:12px;color:var(--text);margin-bottom:28px;font:600 20px/1 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:-.01em}
+.tag{font:500 12px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;letter-spacing:.02em;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:4px 8px}
 h1{font-size:24px;line-height:1.25;font-weight:650;letter-spacing:-.015em;margin:0 0 12px}
 p{margin:0;color:var(--muted)}
 .check{margin:24px 0;padding:22px 0;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--accent);text-align:center;font:600 44px/1 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:.08em;font-variant-numeric:tabular-nums}
-</style></head><body><main><div class="brand">${mark}<span>localcode</span></div><h1>${escape(title)}</h1>${digits}<p>${escape(body)}</p></main></body></html>`
+</style></head><body><main><div class="brand">${mark}<span>localcode</span><span class="tag">experimental</span></div><h1>${escape(title)}</h1>${digits}<p>${escape(body)}</p></main></body></html>`
 }
 
 // A notification on the Mac for every pairing request, so one the owner did not start is visible. The message is an
@@ -888,6 +1112,44 @@ function notify(message: string) {
     { timeout: 5000 },
     () => {},
   )
+}
+
+// What the proxy refused, and why: an audit trail for the owner and for debugging a phone that cannot load something.
+// Never contains tokens or codes beyond the path (pairing paths are cut before the code).
+function signOutFile() {
+  const file = path.join(
+    process.env.LOCALCODE_AGENT_RUN_DIR || path.join(os.homedir(), ".local", "share", "localcode-agent", "run"),
+    "remote-signed-out",
+  )
+  return {
+    load: () => {
+      try {
+        const value = Number(readFileSync(file, "utf8").trim())
+        return Number.isFinite(value) ? value : 0
+      } catch {
+        return 0
+      }
+    },
+    save: (at: number) => {
+      try {
+        mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+        writeFileSync(file + ".tmp", String(at), { mode: 0o600 })
+        renameSync(file + ".tmp", file)
+        return true
+      } catch {
+        return false
+      }
+    },
+  }
+}
+
+function auditLog(line: string) {
+  try {
+    const dir = process.env.LOCALCODE_AGENT_RUN_DIR || path.join(os.homedir(), ".local", "share", "localcode-agent", "run")
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const safe = line.replace(/(\/auth\/(connect|wait)\/)[A-Za-z0-9_-]+/g, "$1…")
+    appendFileSync(path.join(dir, "remote-access.log"), `${new Date().toISOString()} ${safe}\n`, { mode: 0o600 })
+  } catch {}
 }
 
 // A lock directory shared by every LocalCode process of this user; a lock older than 10 s is from a crashed process.
@@ -931,7 +1193,7 @@ function deviceStore(): DeviceStore {
             Number.isFinite(item.created) &&
             Number.isFinite(item.lastSeen) &&
             typeof item.peer === "string" &&
-            isTailscale(item.peer),
+            /^\d{1,3}(\.\d{1,3}){3}$/.test(item.peer),
         )
         .map((item) => ({
           id: String(item.id).slice(0, 32),
@@ -945,18 +1207,21 @@ function deviceStore(): DeviceStore {
       return []
     }
   }
-  if (process.platform === "darwin")
+  if (process.platform === "darwin") {
+    // The login Keychain by path, not through the search list: the list can be empty (a different HOME, a fresh
+    // account), and a lookup there answers "not found", which must never read as "no paired devices".
+    const keychain = path.join(os.homedir(), "Library", "Keychains", "login.keychain-db")
     return {
-      // Read fresh each time: writes merge with what other LocalCode windows stored. Reads are rare (start-up, one a
-      // minute, and before each write).
+      // Read fresh each time: writes merge with what other LocalCode windows stored.
       load: () => {
+        if (!existsSync(keychain)) return undefined
         try {
           return parse(
-            execFileSync("/usr/bin/security", ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w"], {
-              encoding: "utf8",
-              timeout: 5000,
-              stdio: ["ignore", "pipe", "ignore"],
-            }),
+            execFileSync(
+              "/usr/bin/security",
+              ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w", keychain],
+              { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] },
+            ),
           )
         } catch (error: any) {
           // 44: no such item yet (nothing paired). Anything else (locked keychain, timeout) is "unknown".
@@ -965,17 +1230,32 @@ function deviceStore(): DeviceStore {
       },
       // Synchronous so writes land in order. Only hashes and labels pass through argv; none of it signs anyone in.
       save: (list) => {
+        if (!existsSync(keychain)) return false
         try {
+          if (list.length === 0) {
+            try {
+              execFileSync(
+                "/usr/bin/security",
+                ["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, keychain],
+                { stdio: "ignore", timeout: 5000 },
+              )
+            } catch (error: any) {
+              if (error?.status !== 44) return false
+            }
+            return true
+          }
           execFileSync(
             "/usr/bin/security",
-            list.length === 0
-              ? ["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT]
-              : ["add-generic-password", "-U", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w", JSON.stringify(list)],
+            ["add-generic-password", "-U", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w", JSON.stringify(list), keychain],
             { stdio: "ignore", timeout: 5000 },
           )
-        } catch {}
+          return true
+        } catch {
+          return false
+        }
       },
     }
+  }
   return {
     load: () => {
       try {

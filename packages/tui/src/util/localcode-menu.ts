@@ -5,34 +5,25 @@
  * below are offered; a new upstream command stays hidden until it is added here,
  * and tests/e2e checks the menu against this list.
  */
+// Minimal on purpose: a command that only opens a setting is left to /settings, and one that repeats another command
+// is left to that one. Not offered: /permissions, /themes, /project-context (all in /settings), /thinking (Settings, Thinking), /vision (image support downloads with a vision model, and pasting an image offers it when missing), /speak (ask LocalCode to read something aloud), /help (the footer and Settings say what each key does), /undo (ctrl+x u and the message menu still undo), /status (the footer shows the model and context, /mcps the servers), /show-sidebar (the sidebar shows itself
+// when the window is wide enough; ctrl+x b still toggles it), /import (the import row
+// in /mcps and /skills), /clear (/new); hidden for now: decisions mode (/decide, /mode) and /diff.
 export const LOCALCODE_MENU: ReadonlySet<string> = new Set([
   "bench",
   "cd",
-  "clear",
   "compact",
-  "decide",
-  "diff",
   "exit",
   "export",
-  "help",
-  "import",
   "mcps",
   "models",
   "new",
-  "permissions",
-  "project-context",
+  "remote",
   "rename",
   "resume",
-  "speak",
   "server",
   "settings",
-  "show-sidebar",
   "skills",
-  "status",
-  "themes",
-  "thinking",
-  "undo",
-  "vision",
 ])
 
 type MenuCommand = {
@@ -55,9 +46,18 @@ export function menuSlash(command: MenuCommand) {
   }
 }
 
+/**
+ * Experimental commands: out of the menu until the one "Experimental features" switch is on in /settings
+ * (`experimental.enabled` in cli.json). New experimental commands join this list rather than adding switches.
+ */
+export const EXPERIMENTAL_COMMANDS: ReadonlySet<string> = new Set(["remote"])
+
 /** The names of this command LocalCode offers (empty: not in the menu). */
-export function offeredNames(command: MenuCommand): string[] {
+export function offeredNames(command: MenuCommand, experimental?: Readonly<Record<string, boolean>>): string[] {
   const slash = menuSlash(command)
   if (!slash?.name) return []
-  return [slash.name, ...(slash.aliases ?? [])].filter((name) => LOCALCODE_MENU.has(name))
+  return [slash.name, ...(slash.aliases ?? [])].filter(
+    (name) =>
+      LOCALCODE_MENU.has(name) && (!EXPERIMENTAL_COMMANDS.has(name) || experimental?.enabled === true),
+  )
 }

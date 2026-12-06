@@ -27,10 +27,11 @@ export const DIALOG_INSET = 3
 // List rows reserve a 1-cell gutter for the ▌ bar / ● marker.
 export const DIALOG_LIST_INSET = DIALOG_INSET + 1
 
+// LocalCode: every command screen is the same width (88 columns, less on a narrow terminal), so /mcps, /skills,
+// /models, Settings and the rest line up. Only file and diff views ask for the wider "xlarge".
 export function dialogWidth(size: DialogSize) {
   if (size === "xlarge") return 116
-  if (size === "large") return 88
-  return 60
+  return 88
 }
 
 export function Dialog(
@@ -103,6 +104,8 @@ export function DialogHeader(
   const dialog = useDialog()
   const theme = useTheme().surface("dialog")
   const newDesigns = useNewDesigns()
+  const renderer = useRenderer()
+  const [closeHover, setCloseHover] = createSignal(false)
   const row = () => (
     <box flexDirection="row" justifyContent="space-between" gap={props.gap}>
       {props.titleView ?? (
@@ -117,9 +120,29 @@ export function DialogHeader(
         </text>
       )}
       {props.children}
-      <text fg={theme.text.muted} flexShrink={0} onMouseUp={() => (props.onClose ?? dialog.clear)()}>
-        {props.closeLabel ?? "esc"}
-      </text>
+      {/* LocalCode: a clickable close button in the corner instead of an "esc" label (Esc still closes):
+          three cells wide so it reads as a square, highlighted on hover, with a hand pointer. */}
+      <box
+        flexShrink={0}
+        width={3}
+        alignItems="center"
+        backgroundColor={closeHover() ? theme.border.base : undefined}
+        onMouseOver={() => {
+          setCloseHover(true)
+          renderer.setMousePointer("pointer")
+        }}
+        onMouseOut={() => {
+          setCloseHover(false)
+          renderer.setMousePointer("default")
+        }}
+        onMouseDown={() => setCloseHover(true)}
+        onMouseUp={() => {
+          renderer.setMousePointer("default")
+          ;(props.onClose ?? dialog.clear)()
+        }}
+      >
+        <text fg={closeHover() ? theme.text.base : theme.text.muted}>{props.closeLabel ?? "✕"}</text>
+      </box>
     </box>
   )
   return (

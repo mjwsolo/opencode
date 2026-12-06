@@ -4,6 +4,7 @@ import { IconButton } from "@opencode/ui/icon-button"
 import { iconNames, type IconName } from "@opencode/ui/icons/provider"
 import { Menu } from "@opencode/ui/menu"
 import { ProviderIcon } from "@opencode/ui/provider-icon"
+import { Mark } from "@opencode/ui/logo"
 import type { JSX } from "solid-js"
 import { createMemo, For, Match, Show, Switch } from "solid-js"
 import { consoleProviderGroup, consoleProviderName } from "@/providers/catalog/console"
@@ -34,6 +35,9 @@ export function ProviderModelIcon(props: { provider: ModelProvider; class?: stri
 
   return (
     <Switch>
+      <Match when={props.provider.id === "localcode"}>
+        <Mark class={`size-4 ${props.class ?? ""}`} />
+      </Match>
       <Match when={props.provider.id === "opencode"}>
         <OpenCodeLogo class={`size-4 ${props.class ?? ""}`} />
       </Match>

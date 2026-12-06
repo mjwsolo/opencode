@@ -2,7 +2,7 @@
   "name": "LocalCode",
   "short_name": "LocalCode",
   "id": "/",
-  "start_url": "/",
+  "start_url": "/?open=current",
   "scope": "/",
   "icons": [
     {

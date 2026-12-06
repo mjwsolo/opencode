@@ -732,7 +732,7 @@ export const dict = {
   "settings.about.otherContributor.other": "其他{{count}}人",
   "settings.about.firstPublished": "首次在美国密苏里州发布",
   "settings.about.firstIllustrated": "首次在英国伦敦展出",
-  "settings.about.website": "www.opencode.ai",
+  "settings.about.website": "mjwsolo.github.io/localcode",
   "settings.about.description": "OpenCode ，开源编码代理",
   "settings.about.trademark": "OpenCode是Anomaly Innovations, Inc.的注册商标。",
   "settings.about.typeset": "Inter和IBM Plex Mono中的排版",

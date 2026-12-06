@@ -237,6 +237,26 @@ describe("search tools", () => {
     ),
   )
 
+  it.live("a filtered grep with no matches says other file types were not searched", () =>
+    withTempDir((tmp) =>
+      Effect.promise(() => fs.writeFile(path.join(tmp.path, "limits.toml"), "needle = 1\n")).pipe(
+        Effect.andThen(
+          withTools(tmp.path, (registry) => executeTool(registry, call("grep", { pattern: "needle", include: "*.py" }))),
+        ),
+        Effect.tap((result) =>
+          Effect.sync(() => {
+            expect(result).toMatchObject({
+              status: "completed",
+              content: [
+                { type: "text", text: "No matches found in files matching *.py. Other file types were not searched." },
+              ],
+            })
+          }),
+        ),
+      ),
+    ),
+  )
+
   it.live("reports invalid grep regex details", () =>
     withTempDir((tmp) =>
       withTools(tmp.path, (registry) =>

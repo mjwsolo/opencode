@@ -96,12 +96,25 @@ export function bar(value: number, max: number, width: number) {
 export type ChartRow = { label: string; value: number | null | undefined; current?: boolean }
 
 /** Label, bar and value per row, scaled to the largest value; rows without a value are dropped. */
-export function chartLines(rows: ChartRow[], width = 24, digits = 1) {
+/** Labels without the part they all share (e.g. two quants of one model show only the quant), cut at a "-". */
+export function distinctLabels(labels: string[]) {
+  if (labels.length < 2) return labels
+  let prefix = labels[0]
+  for (const l of labels) while (!l.startsWith(prefix)) prefix = prefix.slice(0, -1)
+  const cut = prefix.lastIndexOf("-") + 1
+  if (cut <= 0) return labels
+  return labels.map((l) => l.slice(cut) || l)
+}
+
+export function chartLines(rows: ChartRow[], width = 16, digits = 1) {
   const shown = rows.filter((r): r is ChartRow & { value: number } => r.value != null && r.value > 0)
   const max = Math.max(0, ...shown.map((r) => r.value))
-  const labelWidth = Math.min(28, Math.max(0, ...shown.map((r) => r.label.length)))
-  return shown.map((r) => ({
+  // One line per row inside the dialog: label, bar and number together.
+  const labels = distinctLabels(shown.map((r) => r.label))
+  const labelWidth = Math.min(22, Math.max(0, ...labels.map((l) => l.length)))
+  const cut = (l: string) => (l.length > labelWidth ? l.slice(0, labelWidth - 1) + "…" : l)
+  return shown.map((r, i) => ({
     current: !!r.current,
-    text: `${r.label.slice(0, labelWidth).padEnd(labelWidth)}  ${bar(r.value, max, width).padEnd(width)}  ${r.value.toFixed(digits)}`,
+    text: `${cut(labels[i]).padEnd(labelWidth)}  ${bar(r.value, max, width).padEnd(width)}  ${r.value.toFixed(digits)}`,
   }))
 }

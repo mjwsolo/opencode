@@ -1831,7 +1831,8 @@ export function Prompt(props: PromptProps) {
     if (modelLoaded()) return queued || downloading ? promptDisplay().modelLabel + queued + downloading : undefined
     // First run: nothing to chat with yet. The footer is narrow; the input placeholder says the rest.
     if (dl) return `Downloading ${downloadProgress(dl)}`
-    return supervisorKnown() ? "No model loaded · /models" : "Model service not running · exit and run localcode again"
+    // LocalCode: no "No model loaded" hint; sending anything opens /models.
+    return supervisorKnown() ? "" : "Model service not running · exit and run localcode again"
   })
   const animateMetadata = !revealedPromptMetadata.has(local)
   const metadataAnimationsEnabled = () => animationsEnabled() && animateMetadata
@@ -2006,6 +2007,9 @@ export function Prompt(props: PromptProps) {
             </Show>
             <textarea
               width="100%"
+              // LocalCode: the text cursor only over the input; an arrow everywhere else (set in app.tsx).
+              onMouseOver={() => renderer.setMousePointer("text")}
+              onMouseOut={() => renderer.setMousePointer("default")}
               placeholder={placeholderText()}
               placeholderColor={theme.text.muted}
               textColor={muted() ? theme.text.muted : theme.text.base}
@@ -2170,12 +2174,7 @@ export function Prompt(props: PromptProps) {
                   </Match>
                   <Match when={true}>
                     <box flexDirection="row" gap={1} flexShrink={1} minWidth={0} paddingLeft={1}>
-                      <text fg={theme.hue.interactive[200]} flexShrink={0} attributes={TextAttributes.BOLD}>
-                        localcode
-                      </text>
-                      <text fg={theme.text.muted} flexShrink={0}>
-                        ·
-                      </text>
+                      {/* LocalCode: no "localcode ·" brand here; the logo already says it. */}
                       <PromptMetadataRow
                       mode={store.mode}
                       // A single agent (Build only) needs no label.

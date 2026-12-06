@@ -1,0 +1,840 @@
+// LocalCode on the phone: the model this Mac runs, other versions to switch to or download, image support and
+// benchmarks. It talks to LocalCode's model manager through the /remote proxy's /localcode/ routes, which forward a
+// fixed list of actions and add the Mac-side credential; nothing here can change the Mac's settings, MCP servers or
+// permissions. Every download shows its size and waits for a tap before it starts.
+import { Button } from "@opencode/ui/button"
+import { useDialog } from "@opencode/ui/context/dialog"
+import { load } from "./load"
+import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
+import { createSignal, For, Match, onCleanup, Show, Switch } from "solid-js"
+import type { ModelSelection } from "@/providers/models/selection"
+
+type Status = {
+  state: "idle" | "downloading" | "loading" | "ready" | "error"
+  current?: string | null
+  model?: string
+  detail?: string
+  pct?: number | null
+  vision?: boolean
+  vision_available?: boolean
+  vision_size_gb?: number
+  bench_running?: boolean
+  download?: {
+    model: string
+    state: string
+    pct?: number | null
+    size_gb?: number
+    eta_s?: number | null
+    detail?: string
+  } | null
+}
+type Group = {
+  key: string
+  display_name: string
+  maker: string
+  current: boolean
+  loaded?: boolean
+  installed_count?: number
+  downloading?: boolean
+  pct?: number | null
+  vision?: "none" | "ready" | "download" | "included"
+  vision_size_gb?: number
+  recommended: boolean
+}
+type Quant = {
+  filename: string
+  alias: string
+  label: string
+  size_gb: number
+  fit: string
+  recommended: boolean
+  comfortable?: boolean
+  free_gb?: number
+  downloaded: boolean
+  current: boolean
+  loaded?: boolean
+  downloading?: boolean
+  pct?: number | null
+}
+type BenchSize = { ttft_s: number | null; prefill_tps: number | null; gen_tps: number | null }
+type BenchStatus = {
+  state: string
+  progress?: string
+  error?: string
+  report?: { model: string; sizes: Record<string, BenchSize>; peak_memory_mb: number | null; warnings: string[] }
+}
+type HistoryRun = {
+  id: string
+  date: string
+  model: string
+  display: string
+  quant: string
+  version: string
+  ttft_s: number | null
+  prefill_1k: number | null
+  prefill_8k: number | null
+  gen_1k: number | null
+  gen_8k: number | null
+  peak_memory_mb: number | null
+  on_battery: boolean
+  throttled: boolean
+  warnings: string[]
+}
+
+async function get<T>(path: string): Promise<T> {
+  const res = await fetch(`/localcode${path}`, { credentials: "same-origin", cache: "no-store" })
+  if (!res.ok) throw new Error(res.status === 404 ? "Not available here" : `LocalCode did not answer (${res.status})`)
+  return (await res.json()) as T
+}
+
+async function post<T>(path: string, body: unknown = {}): Promise<T> {
+  const res = await fetch(`/localcode${path}`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  })
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string }
+  if (!res.ok || data.error) throw new Error(data.error ?? `LocalCode did not answer (${res.status})`)
+  return data
+}
+
+let available: Promise<boolean> | undefined
+/** True when this page runs behind /remote with LocalCode's model manager reachable. Asked once per page load. */
+export function localcodeAvailable() {
+  available ??= get<Status>("/status").then(
+    () => true,
+    () => false,
+  )
+  return available
+}
+
+const gb = (value: number | null | undefined, digits = 1) => (value == null ? "-" : `${value.toFixed(digits)} GB`)
+const num = (value: number | null | undefined, digits: number) => (value == null ? "-" : value.toFixed(digits))
+const tooBig = (fit: string) => fit === "too_big" || fit === "too big"
+
+function progress(pct: number | null | undefined, eta?: number | null) {
+  const done = pct == null ? "starting" : `${Math.round(pct)}%`
+  if (eta == null) return done
+  return `${done} · ${eta < 60 ? "under a minute left" : `about ${Math.round(eta / 60)} min left`}`
+}
+
+function statusLine(st: Status | undefined) {
+  if (!st) return "Checking…"
+  if (st.bench_running) return "Benchmark running, chat paused"
+  if (st.state === "ready") return "Ready"
+  if (st.state === "loading") return "Loading…"
+  if (st.state === "downloading") return `Downloading ${progress(st.pct)}`
+  if (st.state === "error") return st.detail || "The model stopped"
+  return "No model loaded"
+}
+
+type View = { type: "models" } | { type: "versions"; group: Group } | { type: "bench" } | { type: "import" } | { type: "server" }
+
+export function DialogLocalCode(props: {
+  model?: ModelSelection
+  start?: "models" | "vision" | "bench" | "import" | "server"
+  // Import is one kind at a time: MCP servers from MCP settings, skills from Skills.
+  importKind?: "mcp" | "skill"
+}) {
+  const dialog = useDialog()
+  const [view, setView] = createSignal<View>(
+    props.start === "bench" || props.start === "import" || props.start === "server"
+      ? { type: props.start } : { type: "models" },
+  )
+  const [error, setError] = createSignal("")
+  const [status, { refetch: refreshStatus, mutate: setStatus }] = load(() => get<Status>("/status"))
+  const [catalog, { refetch: refreshCatalog }] = load(() =>
+    get<{ groups: Group[]; ram_gb: number }>("/catalog"),
+  )
+  const [confirm, setConfirm] = createSignal<{ text: string; action: string; run: () => Promise<unknown> }>()
+  const [waiting, setWaiting] = createSignal<string>()
+
+  // Follows downloads, loads and benchmarks while the sheet is open.
+  const timer = setInterval(() => {
+    const st = status()
+    const busy =
+      !st ||
+      st.state === "downloading" ||
+      st.state === "loading" ||
+      st.bench_running ||
+      st.download?.state === "downloading" ||
+      !!waiting()
+    if (!busy) return
+    void get<Status>("/status")
+      .then((next) => {
+        const finished = st?.download?.state === "downloading" && next.download?.state !== "downloading"
+        setStatus(next)
+        if (finished) void refreshCatalog()
+        followSwitch(next)
+      })
+      .catch(() => {})
+  }, 1500)
+  onCleanup(() => clearInterval(timer))
+
+  // After a switch, select the new model in the composer once the server lists it.
+  let listedSince = 0
+  function followSwitch(st: Status) {
+    const alias = waiting()
+    if (!alias) return
+    if (st.state === "error") {
+      setWaiting(undefined)
+      setError(st.detail || "The model could not load")
+      return
+    }
+    if (st.state !== "ready" || st.current !== alias) return
+    const entry = props.model?.list().find((item) => item.provider.id === "localcode" && item.id === alias)
+    if (!entry) {
+      listedSince ||= Date.now()
+      if (Date.now() - listedSince < 10_000) return
+    }
+    listedSince = 0
+    setWaiting(undefined)
+    if (entry) props.model?.set({ providerID: "localcode", modelID: alias }, { recent: true })
+    void refreshCatalog()
+  }
+
+  async function act(run: () => Promise<unknown>) {
+    setError("")
+    setConfirm(undefined)
+    try {
+      await run()
+      await refreshStatus()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  function pick(group: Group, q: Quant) {
+    if (q.downloading) {
+      setConfirm({ text: `Stop downloading ${q.label}?`, action: "Stop download", run: () => post("/cancel") })
+      return
+    }
+    if (q.current && status()?.current === q.alias) return
+    if (!q.downloaded) {
+      setConfirm({
+        text: `Download ${group.display_name} ${q.label} (${gb(q.size_gb)}${group.vision && group.vision !== "none" ? ", including image support" : ""}) from Hugging Face to your Mac? It downloads in the background; switch to it when it is done.`,
+        action: `Download ${gb(q.size_gb)}`,
+        run: () => post("/select", { group: group.key, filename: q.filename }),
+      })
+      return
+    }
+    setConfirm({
+      text: `Switch to ${group.display_name} ${q.label}? The model reloads on your Mac; a reply in progress stops.`,
+      action: "Switch",
+      run: async () => {
+        const res = await post<{ already_loaded?: boolean }>("/select", { group: group.key, filename: q.filename })
+        if (res.already_loaded) props.model?.set({ providerID: "localcode", modelID: q.alias }, { recent: true })
+        else setWaiting(q.alias)
+      },
+    })
+  }
+
+  return (
+    <Dialog size="large" fit>
+      <DialogHeader>
+        <DialogTitleGroup
+          title={
+            {
+              bench: "Benchmark",
+              server: "Model server",
+              import: props.importKind === "skill" ? "Import skills" : "Import MCP servers",
+              models: "Models",
+              versions: view().type === "versions" ? (view() as { group: Group }).group.display_name : "",
+            }[view().type]
+          }
+          description={
+            <span data-slot="localcode-status">
+              {status()?.current ?? "No model"} · {waiting() ? "Switching…" : statusLine(status())}
+            </span>
+          }
+        />
+      </DialogHeader>
+      <DialogBody>
+        {/* Its own scroll area, sized to the visible screen (100dvh: iOS's 100vh is taller than what shows), because
+            the shared dialog clips its body and a fitted dialog's scroll area never gets a height. */}
+        <div
+          class="flex flex-col"
+          style={{ "overflow-y": "auto", "max-height": "calc(100dvh - 200px)", "overscroll-behavior": "contain" }}
+        >
+        <div data-component="localcode-sheet" class="flex flex-col gap-3 px-4 pb-4 text-[14px] leading-5">
+          <Show when={status()?.download?.state === "downloading" && status()?.download}>
+            {(dl) => (
+              <div class="flex items-center gap-3 rounded-[8px] bg-v2-background-bg-layer-02 px-3 py-2">
+                <span class="min-w-0 flex-1 truncate text-v2-text-text-base">
+                  Downloading {dl().model} · {progress(dl().pct, dl().eta_s)}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="small"
+                  onClick={() =>
+                    setConfirm({ text: `Stop downloading ${dl().model}?`, action: "Stop download", run: () => post("/cancel") })
+                  }
+                >
+                  Stop
+                </Button>
+              </div>
+            )}
+          </Show>
+
+          <Show when={confirm()}>
+            {(ask) => (
+              <div
+                data-slot="localcode-confirm"
+                class="flex flex-col gap-3 rounded-[8px] border border-v2-border-border-muted px-3 py-3"
+              >
+                <span class="text-v2-text-text-base">{ask().text}</span>
+                <div class="flex justify-end gap-2">
+                  <Button variant="ghost" size="large" onClick={() => setConfirm(undefined)}>
+                    Cancel
+                  </Button>
+                  <Button variant="contrast" size="large" onClick={() => void act(ask().run)}>
+                    {ask().action}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </Show>
+
+          <Show when={error()}>
+            <span data-slot="localcode-error" class="text-v2-text-feedback-danger-base">
+              {error()}
+            </span>
+          </Show>
+
+          <Switch>
+            <Match when={view().type === "models"}>
+              <Show when={status()?.vision_available && !status()?.vision}>
+                <button
+                  type="button"
+                  data-action="localcode-vision"
+                  class="flex items-center gap-3 rounded-[8px] bg-v2-background-bg-layer-02 px-3 py-3 text-start"
+                  onClick={() =>
+                    setConfirm({
+                      text: `Download image support for ${status()?.current} (${gb(status()?.vision_size_gb)}) so it can read screenshots and photos?`,
+                      action: `Download ${gb(status()?.vision_size_gb)}`,
+                      run: () => post("/vision/install"),
+                    })
+                  }
+                >
+                  <span class="flex-1 text-v2-text-text-base">Let this model read images</span>
+                  <span class="text-v2-text-text-muted">{gb(status()?.vision_size_gb)}</span>
+                </button>
+              </Show>
+              <div class="flex flex-col">
+                <For each={catalog()?.groups ?? []} fallback={<span class="text-v2-text-text-muted">{catalog.error ? String(catalog.error) : "Loading…"}</span>}>
+                  {(group) => (
+                    <button
+                      type="button"
+                      data-action="localcode-group"
+                      class="flex min-h-12 items-center gap-3 border-b border-v2-border-border-muted px-1 py-2 text-start last:border-b-0"
+                      onClick={() => setView({ type: "versions", group })}
+                    >
+                      <span class="flex min-w-0 flex-1 flex-col">
+                        <span class="truncate text-v2-text-text-base">
+                          {group.display_name}
+                          {group.recommended ? " ★" : ""}
+                        </span>
+                        <span class="truncate text-[13px] text-v2-text-text-muted">
+                          {[
+                            group.maker,
+                            group.vision === "ready" || group.vision === "included"
+                              ? "Text & Images"
+                              : group.vision === "download"
+                                ? `Text & Images +${(group.vision_size_gb ?? 0).toFixed(1)} GB`
+                                : "Text",
+                          ].join(" · ")}
+                        </span>
+                      </span>
+                      <span class="shrink-0 text-[13px] text-v2-text-text-muted">
+                        {group.downloading
+                          ? progress(group.pct)
+                          : group.loaded || group.current
+                            ? "Loaded"
+                            : group.installed_count
+                              ? `${group.installed_count} downloaded`
+                              : ""}
+                      </span>
+                    </button>
+                  )}
+                </For>
+              </div>
+              <Button variant="ghost" size="large" data-action="localcode-bench" onClick={() => setView({ type: "bench" })}>
+                Benchmark this model
+              </Button>
+            </Match>
+
+            <Match when={view().type === "versions" && (view() as { group: Group }).group}>
+              {(group) => <Versions group={group()} onPick={(q) => pick(group(), q)} onBack={() => setView({ type: "models" })} />}
+            </Match>
+
+            <Match when={view().type === "import"}>
+              <Import kind={props.importKind ?? "mcp"} onConfirm={setConfirm} onError={setError} onBack={() => dialog.close()} />
+            </Match>
+
+            <Match when={view().type === "server"}>
+              <Server onConfirm={setConfirm} onError={setError} onBack={() => dialog.close()} />
+            </Match>
+
+            <Match when={view().type === "bench"}>
+              <Bench
+                running={!!status()?.bench_running}
+                model={status()?.current ?? undefined}
+                onChanged={() => void refreshStatus()}
+                onBack={() => (props.start === "bench" ? dialog.close() : setView({ type: "models" }))}
+              />
+            </Match>
+          </Switch>
+        </div>
+        </div>
+      </DialogBody>
+    </Dialog>
+  )
+}
+
+function Versions(props: { group: Group; onPick: (q: Quant) => void; onBack: () => void }) {
+  const [quants] = load(
+    () => props.group.key,
+    (key) =>
+      get<{ quants: Quant[]; largest_fit_idx?: number | null; error?: string }>(
+        `/quants?group=${encodeURIComponent(key)}`,
+      ),
+  )
+  const max = () => {
+    const i = quants()?.largest_fit_idx
+    return i == null ? undefined : quants()?.quants[i]?.alias
+  }
+  const rows = (downloaded: boolean) => (quants()?.quants ?? []).filter((q) => (q.downloaded || q.current) === downloaded)
+  const Row = (q: Quant) => (
+    <button
+      type="button"
+      data-action="localcode-quant"
+      disabled={tooBig(q.fit) && !q.downloading}
+      class="flex min-h-12 items-center gap-3 border-b border-v2-border-border-muted px-1 py-2 text-start last:border-b-0 disabled:opacity-50"
+      onClick={() => props.onPick(q)}
+    >
+      <span class="min-w-0 flex-1 truncate text-v2-text-text-base">
+        {q.label}
+        {q.recommended ? " ★" : q.alias === max() ? " max" : ""}
+      </span>
+      <span class="w-16 shrink-0 text-end text-[13px] text-v2-text-text-muted">{gb(q.size_gb)}</span>
+      <span class="w-24 shrink-0 text-end text-[13px] text-v2-text-text-muted">
+        {q.downloading
+          ? progress(q.pct)
+          : q.loaded || (q.current && q.downloaded)
+            ? "Loaded"
+            : tooBig(q.fit)
+              ? "too big"
+              : q.free_gb == null
+                ? ""
+                : `~${q.free_gb} GB`}
+      </span>
+    </button>
+  )
+  const Heading = (title: string) => (
+    <div class="flex items-center gap-3 px-1 pt-2 text-[13px] font-semibold text-v2-text-text-base">
+      <span class="flex-1">{title}</span>
+      <span class="w-16 text-end">Size</span>
+      <span class="w-24 text-end">Free RAM</span>
+    </div>
+  )
+  return (
+    <div class="flex flex-col gap-1">
+      <Show when={!quants.loading} fallback={<span class="text-v2-text-text-muted">Loading…</span>}>
+        <Show when={!quants.error && !quants()?.error} fallback={<span>{String(quants.error ?? quants()?.error)}</span>}>
+          <Show when={rows(true).length}>
+            {Heading("Downloaded")}
+            <For each={rows(true)}>{Row}</For>
+          </Show>
+          <Show when={rows(false).length}>
+            {Heading("Available to download")}
+            <For each={rows(false)}>{Row}</For>
+          </Show>
+          <span class="px-1 pt-2 text-[13px] text-v2-text-text-muted">★ recommended · max = largest that fits</span>
+        </Show>
+      </Show>
+      <Button variant="ghost" size="large" onClick={props.onBack}>
+        Back
+      </Button>
+    </div>
+  )
+}
+
+function Bench(props: { running: boolean; model?: string; onChanged: () => void; onBack: () => void }) {
+  const [bench, { refetch, mutate }] = load(() => get<BenchStatus>("/bench"))
+  const [history, { refetch: refetchHistory }] = load(() =>
+    get<{ runs: HistoryRun[] }>("/bench/history").then((res) => [...res.runs].sort((a, b) => b.date.localeCompare(a.date))),
+  )
+  const [open, setOpen] = createSignal<string>()
+  const [error, setError] = createSignal("")
+  const timer = setInterval(() => {
+    if (bench()?.state !== "running") return
+    void get<BenchStatus>("/bench").then((next) => {
+      mutate(next)
+      if (next.state !== "running") {
+        props.onChanged()
+        void refetchHistory()
+      }
+    })
+  }, 1000)
+  onCleanup(() => clearInterval(timer))
+
+  const start = () =>
+    post("/bench", { runs: 2, sizes: [1024, 8192] })
+      .then(() => refetch())
+      .then(props.onChanged)
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+  const cancel = () => post("/bench/cancel").then(() => refetch()).then(props.onChanged)
+
+  return (
+    <div class="flex flex-col gap-3">
+      <Switch>
+        <Match when={bench()?.state === "running"}>
+          <span data-slot="localcode-bench-progress" class="text-v2-text-text-base">
+            {bench()?.progress ?? "Starting…"}
+          </span>
+          <Button variant="ghost" size="large" onClick={() => void cancel()}>
+            Stop benchmark
+          </Button>
+        </Match>
+        <Match when={true}>
+          <Show when={bench()?.state === "done" && bench()?.report}>
+            {(report) => (
+              <div data-slot="localcode-bench-result" class="flex flex-col gap-1">
+                <div class="grid grid-cols-4 gap-2 text-[13px] text-v2-text-text-muted">
+                  <span>Prompt</span>
+                  <span>First token</span>
+                  <span>Prompt tok/s</span>
+                  <span>Gen tok/s</span>
+                </div>
+                <For each={Object.entries(report().sizes).sort((a, b) => Number(a[0]) - Number(b[0]))}>
+                  {([size, s]) => (
+                    <div class="grid grid-cols-4 gap-2 text-v2-text-text-base">
+                      <span>{Math.round(Number(size) / 1024)}K</span>
+                      <span>{num(s.ttft_s, 2)} s</span>
+                      <span>{num(s.prefill_tps, 0)}</span>
+                      <span>{num(s.gen_tps, 1)}</span>
+                    </div>
+                  )}
+                </For>
+                <span class="text-[13px] text-v2-text-text-muted">
+                  Memory {report().peak_memory_mb == null ? "-" : gb(report().peak_memory_mb! / 1024)}
+                </span>
+              </div>
+            )}
+          </Show>
+          <span class="text-[13px] text-v2-text-text-muted">
+            Measures {props.model ?? "the loaded model"} with 1K and 8K token prompts. Takes 1-2 minutes; chat is paused
+            while it runs.
+          </span>
+          <Button variant="contrast" size="large" disabled={!props.model} onClick={() => void start()}>
+            Run benchmark
+          </Button>
+        </Match>
+      </Switch>
+      <Show when={error()}>
+        <span class="text-v2-text-feedback-danger-base">{error()}</span>
+      </Show>
+      <Show when={history()?.length}>
+        <span class="pt-2 text-[13px] font-semibold text-v2-text-text-base">Past benchmarks</span>
+        <For each={history()}>
+          {(run) => (
+            <button
+              type="button"
+              data-action="localcode-bench-run"
+              class="flex flex-col gap-1 border-b border-v2-border-border-muted px-1 py-2 text-start last:border-b-0"
+              onClick={() => setOpen(open() === run.id ? undefined : run.id)}
+            >
+              <span class="flex gap-2 text-v2-text-text-base">
+                <span class="min-w-0 flex-1 truncate">{run.display || run.model}</span>
+                <span class="shrink-0 text-[13px] text-v2-text-text-muted">{run.date.replace("T", " ").slice(0, 16)}</span>
+              </span>
+              <span class="text-[13px] text-v2-text-text-muted">
+                gen {num(run.gen_1k, 1)} tok/s{run.on_battery ? " · on battery" : ""}
+                {run.throttled ? " · throttled" : ""}
+              </span>
+              <Show when={open() === run.id}>
+                <span data-slot="localcode-bench-detail" class="flex flex-col gap-0.5 text-[13px] text-v2-text-text-base">
+                  <span>
+                    1K: prompt {num(run.prefill_1k, 0)} tok/s · gen {num(run.gen_1k, 1)} tok/s
+                  </span>
+                  <span>
+                    8K: prompt {num(run.prefill_8k, 0)} tok/s · gen {num(run.gen_8k, 1)} tok/s
+                  </span>
+                  <span>
+                    First token {run.ttft_s == null ? "-" : `${run.ttft_s.toFixed(2)} s`} · Memory{" "}
+                    {run.peak_memory_mb == null ? "-" : gb(run.peak_memory_mb / 1024)} · {run.quant} · LocalCode{" "}
+                    {run.version}
+                  </span>
+                  <For each={run.warnings}>{(w) => <span class="text-v2-text-text-muted">{w}</span>}</For>
+                </span>
+              </Show>
+            </button>
+          )}
+        </For>
+      </Show>
+      <Button variant="ghost" size="large" onClick={props.onBack}>
+        Back
+      </Button>
+    </div>
+  )
+}
+
+type Ask = { text: string; action: string; run: () => Promise<unknown> }
+
+type ImportItem = {
+  id: string
+  kind: "mcp" | "skill"
+  label: string
+  name: string
+  status: string
+  final_name: string
+  warnings: string[]
+  command?: string
+  url?: string
+  env_names?: string[]
+  size?: string
+}
+
+// MCP servers and skills other agents on this Mac use (Claude Code, Codex, Cursor), as on the Mac (/import). Commands
+// are shown with secrets masked; imported servers are switched on and connect straight away.
+function Import(props: {
+  kind: "mcp" | "skill"
+  onConfirm: (ask: Ask | undefined) => void
+  onError: (text: string) => void
+  onBack: () => void
+}) {
+  const servers = props.kind === "mcp"
+  const [data, { refetch }] = load(() => get<{ items: ImportItem[]; notes: string[] }>("/import/detect"))
+  const [picked, setPicked] = createSignal<string[]>([])
+  const [done, setDone] = createSignal("")
+  const toggle = (id: string) => setPicked((list) => (list.includes(id) ? list.filter((item) => item !== id) : [...list, id]))
+  const available = () => (data()?.items ?? []).filter((item) => item.kind === props.kind && item.status !== "exists")
+
+  const apply = () => {
+    const items = available().filter((item) => picked().includes(item.id))
+    if (!items.length) return
+    props.onConfirm({
+      text: servers
+        ? `Import ${items.length} MCP server${items.length === 1 ? "" : "s"}? ${items.length === 1 ? "It connects" : "They connect"} straight away; switch one off in MCP settings. Your LocalCode settings are backed up first.`
+        : `Import ${items.length} skill${items.length === 1 ? "" : "s"}? Your LocalCode settings are backed up first.`,
+      action: "Import",
+      run: async () => {
+        const res = await post<{ servers: string[]; skills: string[] }>("/import/apply", { items: items.map((item) => item.id) })
+        setPicked([])
+        setDone(
+          [res.servers.length ? `${res.servers.length} MCP server${res.servers.length === 1 ? "" : "s"}` : "", res.skills.length ? `${res.skills.length} skill${res.skills.length === 1 ? "" : "s"}` : ""]
+            .filter(Boolean)
+            .join(" and ") + " imported.",
+        )
+        await refetch()
+      },
+    })
+  }
+
+  return (
+    <div class="flex flex-col gap-1">
+      <Show when={done()}>
+        <span class="text-v2-text-text-base">{done()}</span>
+      </Show>
+      <Show when={!data.loading} fallback={<span class="text-v2-text-text-muted">Looking for other agents' settings…</span>}>
+        <Show
+          when={available().length}
+          fallback={
+            <span class="text-v2-text-text-muted">
+              {data.error ? String(data.error) : `No new ${servers ? "MCP servers" : "skills"} in Claude Code, Codex or Cursor.`}
+            </span>
+          }
+        >
+          <For each={available()}>
+            {(item) => (
+              <button
+                type="button"
+                data-action="localcode-import-item"
+                aria-pressed={picked().includes(item.id)}
+                class="flex items-start gap-3 border-b border-v2-border-border-muted px-1 py-2 text-start last:border-b-0"
+                onClick={() => toggle(item.id)}
+              >
+                <span class="pt-0.5 text-v2-text-text-base">{picked().includes(item.id) ? "☑" : "☐"}</span>
+                <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span class="text-v2-text-text-base">
+                    {item.final_name} <span class="text-[13px] text-v2-text-text-muted">· from {item.label}</span>
+                  </span>
+                  <Show when={item.command || item.url}>
+                    <span class="break-all font-mono text-[12px] text-v2-text-text-muted">{item.command || item.url}</span>
+                  </Show>
+                  <Show when={item.env_names?.length}>
+                    <span class="text-[12px] text-v2-text-text-muted">environment: {item.env_names!.join(", ")} (values stay hidden)</span>
+                  </Show>
+                  <For each={item.warnings}>{(w) => <span class="text-[12px] text-v2-text-feedback-warning-base">{w}</span>}</For>
+                </span>
+              </button>
+            )}
+          </For>
+          <Button variant="contrast" size="large" disabled={!picked().length} onClick={apply}>
+            Import {picked().length || ""}
+          </Button>
+        </Show>
+      </Show>
+      <Button variant="ghost" size="large" onClick={props.onBack}>
+        Done
+      </Button>
+    </div>
+  )
+}
+
+type ServerInfo = {
+  state: string
+  detail?: string
+  base_url: string
+  model?: string | null
+  port: number
+  preferred_port: number | string | null
+  server_running?: boolean
+  warmup?: string
+  budget?: number
+  ctx?: number
+  performance?: { decode_tps?: number; prefill_tps?: number; prompt_reuse_estimate_pct?: number }
+  machine?: { warnings?: string[]; swap_used_bytes?: number; on_battery?: boolean }
+}
+
+// /server, as on the Mac: the model server's state and measured speeds, start or stop it, and its API port. The API
+// key is not offered here: it only works on the Mac's own loopback address, so copying it to a phone only spreads it.
+function Server(props: { onConfirm: (ask: Ask | undefined) => void; onError: (text: string) => void; onBack: () => void }) {
+  const [info, { refetch }] = load(() => get<ServerInfo>("/server"))
+  const [port, setPort] = createSignal<string>()
+  const [copied, setCopied] = createSignal("")
+  const settling = () => ["loading", "downloading", "stopping"].includes(info()?.state ?? "")
+  const timer = setInterval(() => settling() && void refetch(), 1500)
+  onCleanup(() => clearInterval(timer))
+
+  const change = async (action: "start" | "stop", force = false): Promise<void> => {
+    props.onError("")
+    const res = await fetch(`/localcode/server/${action}`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(force ? { force: true } : {}),
+    })
+    const body = (await res.json().catch(() => ({}))) as { error?: string; force_required?: boolean }
+    if (!res.ok && action === "stop" && body.force_required)
+      return props.onConfirm({
+        text: `${body.error || "The server may be busy."} Stop anyway? This interrupts requests in every LocalCode window and connected app, then frees model memory. Saved chats stay.`,
+        action: "Stop anyway",
+        run: () => change("stop", true),
+      })
+    if (!res.ok) throw new Error(body.error || `LocalCode did not answer (${res.status})`)
+    await refetch()
+  }
+
+  const savePort = async () => {
+    const value = (port() ?? "").trim()
+    if (value !== "auto" && (!/^\d+$/.test(value) || Number(value) < 1024 || Number(value) > 65535))
+      return props.onError("Enter a port from 1024 to 65535, or auto")
+    try {
+      const moved = await post<{ base_url: string }>("/server/port", { port: value === "auto" ? null : Number(value) })
+      setPort(undefined)
+      setCopied(`API moved to ${moved.base_url}. Update other apps to use this address.`)
+      await refetch()
+    } catch (e) {
+      props.onError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  const copy = (value: string | null | undefined) => {
+    if (!value) return
+    void navigator.clipboard?.writeText(value).then(
+      () => setCopied("Copied"),
+      () => setCopied(value),
+    )
+  }
+
+  const row = (title: string, value: string) => (
+    <div class="flex gap-3 border-b border-v2-border-border-muted px-1 py-2 last:border-b-0">
+      <span class="w-36 shrink-0 text-v2-text-text-muted">{title}</span>
+      <span class="min-w-0 flex-1 break-words text-v2-text-text-base">{value}</span>
+    </div>
+  )
+
+  return (
+    <div data-slot="localcode-server" class="flex flex-col gap-1">
+      <Show when={info()} fallback={<span class="text-v2-text-text-muted">{info.error ? String(info.error) : "Loading…"}</span>}>
+        {(s) => (
+          <>
+            {row("Status", s().detail || s().state)}
+            {row("Generation", s().performance?.decode_tps != null ? `${s().performance!.decode_tps} tokens/s` : "Not measured yet")}
+            {row("Prompt processing", s().performance?.prefill_tps != null ? `${s().performance!.prefill_tps} tokens/s` : "Not measured yet")}
+            {row("Prompt reuse", s().performance?.prompt_reuse_estimate_pct != null ? `${s().performance!.prompt_reuse_estimate_pct}% (estimate)` : "Unknown")}
+            {row("Context budget", `${s().budget ?? "automatic"} / ${s().ctx ?? "unknown"} tokens`)}
+            {row("System swap", s().machine?.swap_used_bytes != null ? `${(s().machine!.swap_used_bytes! / 1024 ** 3).toFixed(2)} GiB` : "Unknown")}
+            {row("Power", s().machine?.on_battery == null ? "Unknown" : s().machine!.on_battery ? "Battery" : "External power")}
+            <For each={s().machine?.warnings ?? []}>{(w) => row("Warning", w)}</For>
+            {row("Prompt cache", s().warmup === "warming" ? "Warming up" : s().warmup === "warm" ? "Warm" : s().warmup === "cold" ? "Cold (first use)" : s().warmup ?? "Unknown")}
+            <button type="button" class="text-start" onClick={() => copy(s().base_url)}>
+              {row("Base URL", s().base_url)}
+            </button>
+            <button type="button" class="text-start" onClick={() => copy(s().model)}>
+              {row("Model", s().model ?? "No model loaded")}
+            </button>
+            <Show when={copied()}>
+              <span class="px-1 text-[13px] text-v2-text-text-muted">{copied()}</span>
+            </Show>
+            <Show
+              when={port() !== undefined}
+              fallback={
+                <Button variant="ghost" size="large" onClick={() => setPort(String(s().preferred_port ?? "auto"))}>
+                  Change API port (now {s().port})
+                </Button>
+              }
+            >
+              <div class="flex items-center gap-2 px-1">
+                <input
+                  data-slot="localcode-port"
+                  class="min-w-0 flex-1 rounded-[6px] border border-v2-border-border-muted bg-v2-background-bg-base px-2 py-2 text-[16px] text-v2-text-text-base"
+                  inputmode="numeric"
+                  value={port()}
+                  onInput={(event) => setPort(event.currentTarget.value)}
+                />
+                <Button variant="contrast" size="large" onClick={() => void savePort()}>
+                  Save
+                </Button>
+              </div>
+            </Show>
+            <Show when={!settling()}>
+              <Button
+                variant={s().server_running ? "ghost" : "contrast"}
+                size="large"
+                data-action="localcode-server-toggle"
+                onClick={() =>
+                  props.onConfirm({
+                    text: s().server_running
+                      ? "Stop the model server? It frees model memory and affects every LocalCode window and API client. Chats stay open."
+                      : "Start the model server? It reloads the previous model; loading takes a little while.",
+                    action: s().server_running ? "Stop" : "Start",
+                    run: () => change(s().server_running ? "stop" : "start"),
+                  })
+                }
+              >
+                {s().server_running ? "Stop model server" : "Start model server"}
+              </Button>
+            </Show>
+          </>
+        )}
+      </Show>
+      <Button variant="ghost" size="large" onClick={props.onBack}>
+        Done
+      </Button>
+    </div>
+  )
+}
+
+export type PhoneSettings = {
+  sandbox: boolean
+  sandbox_network: boolean
+  permissions: "prompt" | "autoaccept"
+  disabled_skills: string[]
+}
+
+export const getSettings = () => get<PhoneSettings>("/settings")
+export const setSettings = (change: Partial<PhoneSettings>) => post<PhoneSettings>("/settings", change)
+

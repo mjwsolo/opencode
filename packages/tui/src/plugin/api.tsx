@@ -434,6 +434,8 @@ export function createDialogApi(
                 return { ...base, onTrigger: (option) => action.onTrigger(option.value) }
               })}
               onSelect={(option) => {
+                // An information row does nothing: no close-and-reopen flash.
+                if (options.options.find((o) => o.value === option.value)?.info) return
                 done(option.value)
                 api.clear()
               }}

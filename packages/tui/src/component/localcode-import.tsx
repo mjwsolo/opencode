@@ -1,25 +1,36 @@
 /**
- * /import: bring MCP servers and skills over from Claude Code, Codex and Cursor. The supervisor reads
+ * Import in /mcps or /skills: bring MCP servers (from /mcps) or skills (from /skills) over from Claude Code, Codex
+ * and Cursor, one kind per screen. The supervisor reads
  * those user-level files only now, because the user asked (GET /import/detect). Nothing is checked by
- * default; servers arrive switched off. Secret values never reach this process, only names.
+ * default; imported servers are switched on and connect straight away. Secret values never reach this process, only
+ * names.
  */
 import { createSignal, For, Show } from "solid-js"
 import { DialogHeader, DialogLayout, useDialog } from "../ui/dialog"
+import type { BoxRenderable, ScrollBoxRenderable } from "@opentui/core"
+import { useTerminalDimensions } from "@opentui/solid"
+import { useConfig } from "../config"
+import { getScrollAcceleration } from "../util/scroll"
+import { finishStepBack } from "../util/step-back"
 import { useTheme } from "../context/theme"
 import { Keymap } from "../context/keymap"
 import { useToast } from "../ui/toast"
 import { getJSON, postJSON } from "../util/localcode"
-import { groupImportItems, importSummary, truncateEnd, type ImportItem } from "./localcode-import-model"
+import { groupImportItems, importSummary, type ImportItem } from "./localcode-import-model"
+
+// Each agent's brand colour for its heading.
+const BRAND: Record<string, string> = { claude: "#D97757", codex: "#10A37F", cursor: "#9A9A9A" }
 
 type Detect = { items: ImportItem[]; notes: string[] }
 type Applied = { servers: string[]; skills: string[]; backup: string | null }
 
-export function DialogImport() {
+export function DialogImport(props: { kind: "mcp" | "skill" }) {
+  const servers = props.kind === "mcp"
   const dialog = useDialog()
   const toast = useToast()
   const theme = useTheme().surface("dialog")
   const [items, setItems] = createSignal<ImportItem[]>()
-  const [notes, setNotes] = createSignal<string[]>([])
+  const [, setNotes] = createSignal<string[]>([])
   const [error, setError] = createSignal<string>()
   const [cursor, setCursor] = createSignal(0)
   const [checked, setChecked] = createSignal<ReadonlySet<string>>(new Set())
@@ -28,16 +39,35 @@ export function DialogImport() {
 
   getJSON<Detect>("/import/detect")
     .then((d) => {
-      setItems(d.items)
+      setItems(d.items.filter((i) => i.kind === props.kind))
       setNotes(d.notes)
     })
     .catch((e) => setError(e instanceof Error ? e.message : String(e)))
 
   const flat = () => groupImportItems(items() ?? []).flatMap((g) => g.items)
   const chosen = () => flat().filter((i) => checked().has(i.id))
+  // The list scrolls inside the dialog (wheel included) and follows the highlighted row, so a long list never runs
+  // off the screen.
+  const dimensions = useTerminalDimensions()
+  const config = useConfig().data
+  // Dialogs sit a third of the way down the screen: the list gets about half the height, like other lists.
+  const listHeight = () => Math.max(6, Math.floor(dimensions().height / 2) - 4)
+  let scroll: ScrollBoxRenderable | undefined
+  const rowRefs: BoxRenderable[] = []
+  const reveal = () => {
+    const target = rowRefs[cursor()]
+    if (!scroll || !target) return
+    const y = target.y - scroll.y
+    // The first row of an agent's group brings its heading (the line above) into view with it.
+    const list = flat()
+    const top = cursor() === 0 ? -scroll.scrollTop : list[cursor() - 1]?.source !== list[cursor()]?.source ? y - 1 : y
+    if (y + target.height > scroll.height) scroll.scrollBy(y + target.height - scroll.height)
+    else if (top < 0) scroll.scrollBy(top)
+  }
   const move = (d: number) => {
     const n = flat().length
     if (n) setCursor((c) => (c + d + n) % n)
+    queueMicrotask(reveal)
   }
   const toggle = () => {
     const it = flat()[cursor()]
@@ -53,20 +83,18 @@ export function DialogImport() {
     setBusy(true)
     try {
       const res = await postJSON<Applied>("/import/apply", { items: chosen().map((i) => i.id) })
+      finishStepBack()
       dialog.clear()
+      // One message: what was added and what happens next (the settings backup is made, but needs no announcement).
       toast.show({
         variant: "success",
-        title: "Imported",
-        message:
-          [
-            res.servers.length ? `${res.servers.length} MCP server${res.servers.length === 1 ? "" : "s"}` : "",
-            res.skills.length ? `${res.skills.length} skill${res.skills.length === 1 ? "" : "s"}` : "",
-          ]
-            .filter(Boolean)
-            .join(" and ") || "Nothing new to add",
-        duration: 8000,
+        message: res.servers.length
+          ? `Imported ${res.servers.join(", ")}. Connecting now; see /mcps.`
+          : res.skills.length
+            ? `Imported ${res.skills.join(", ")}. Type @ and its name to use one.`
+            : "Nothing new to add",
+        duration: 6000,
       })
-      if (res.backup) toast.show({ variant: "info", message: `Backup: ${res.backup}`, duration: 8000 })
     } catch (e) {
       setBusy(false)
       setConfirming(false)
@@ -79,49 +107,54 @@ export function DialogImport() {
     commands: [
       { bind: "up", title: "Previous", group: "Dialog", run: () => move(-1) },
       { bind: "down", title: "Next", group: "Dialog", run: () => move(1) },
-      { bind: "space", title: "Toggle", group: "Dialog", run: () => !confirming() && toggle() },
+      { bind: "space", title: "Select", group: "Dialog", run: () => !confirming() && toggle() },
+      // Enter selects the highlighted row, like a click; the import itself is a separate, explicit step.
       {
         bind: "return",
-        title: "Continue",
+        title: "Select",
         group: "Dialog",
-        run: () => {
-          if (confirming()) return void apply()
-          if (chosen().length) setConfirming(true)
-          else toast.show({ variant: "info", message: "Press space to pick what to import first", duration: 3000 })
-        },
+        run: () => (confirming() ? void apply() : toggle()),
       },
+      { bind: "i", title: "Import", group: "Dialog", run: () => (confirming() ? void apply() : next()) },
       // Esc cancels at every step (the dialog's own escape closes it); going back is left/backspace.
       { bind: "left", title: "Back", group: "Dialog", run: () => setConfirming(false) },
     ],
   }))
 
+  const next = () => {
+    if (chosen().length) setConfirming(true)
+    else toast.show({ variant: "info", message: "Pick what to import first: click it, or press enter", duration: 3000 })
+  }
+
   const row = (it: ImportItem) => {
     const idx = flat().findIndex((x) => x.id === it.id)
     const focused = () => idx === cursor()
-    const box = () => (it.status === "exists" ? "[=]" : checked().has(it.id) ? "[x]" : "[ ]")
-    const detail = () => {
-      if (it.kind === "mcp") {
-        const what = it.command ?? it.url ?? ""
-        return `${focused() ? what : truncateEnd(what, 44)} · starts off`
-      }
-      return `${it.size} · about ${it.tokens} tokens in every request${it.has_scripts ? " · has scripts" : ""}`
-    }
+    // A filled dot: picked (or already in LocalCode); a hollow one: not picked.
+    const dot = () => (it.status === "exists" || checked().has(it.id) ? "●" : "○")
+    const dotColor = () =>
+      it.status !== "exists" && checked().has(it.id) ? theme.text.feedback.success.base : theme.text.muted
     return (
-      <box>
+      <box
+        ref={(r: BoxRenderable) => (rowRefs[idx] = r)}
+        onMouseUp={() => {
+          if (confirming()) return
+          setCursor(idx)
+          toggle()
+        }}
+      >
         <text fg={focused() ? theme.text.base : theme.text.muted} wrapMode={focused() ? "word" : "none"}>
           {focused() ? "> " : "  "}
-          {box()} {it.name}
-          {it.status === "clash" ? ` (name taken, will be ${it.suggestion})` : it.status === "exists" ? " (already there)" : ""}
-        </text>
-        <text fg={theme.text.muted} wrapMode={focused() ? "word" : "none"}>
-          {"      "}
-          {detail()}
+          <span style={{ fg: dotColor() }}>{dot()}</span> {it.name}
+          {it.status === "clash" ? ` (name taken, will be ${it.suggestion})` : it.status === "exists" ? " (already added)" : ""}
         </text>
         <Show when={focused() && (it.env_names?.length || it.header_names?.length)}>
-          <text fg={theme.text.muted} wrapMode="word">
-            {"      "}
-            {it.env_names?.length ? `environment: ${it.env_names.join(", ")} (values stay hidden)` : `headers: ${it.header_names!.join(", ")} (values stay hidden)`}
-          </text>
+          <box paddingLeft={6}>
+            <text fg={theme.text.muted} wrapMode="word">
+              {it.env_names?.length
+                ? `environment: ${it.env_names.join(", ")} (values stay hidden)`
+                : `headers: ${it.header_names!.join(", ")} (values stay hidden)`}
+            </text>
+          </box>
         </Show>
       </box>
     )
@@ -129,16 +162,22 @@ export function DialogImport() {
 
   return (
     <DialogLayout
-      header={<DialogHeader title={confirming() ? "Import these?" : "Import from other agents"} closeLabel="esc: cancel" />}
+      header={<DialogHeader title={confirming() ? "Import these?" : servers ? "Import MCP servers" : "Import skills"} />}
       footer={{
         actions: {
-          primary: [
-            { title: confirming() ? "import" : "continue", key: "enter", onTrigger: () => {} },
-          ],
-          secondary: confirming() ? [] : [{ title: "toggle", key: "space", onTrigger: toggle }],
+          primary: confirming()
+            ? [{ title: "import", key: "enter", onTrigger: () => void apply() }]
+            : [{ title: `import ${chosen().length || ""}`.trim(), key: "i", onTrigger: next }],
+          secondary: confirming() ? [{ title: "back", key: "←", onTrigger: () => setConfirming(false) }] : [{ title: "select", key: "enter", onTrigger: toggle }],
         },
       }}
-      legacyFooter={<box />}
+      legacyFooter={
+        <text fg={theme.text.muted}>
+          {confirming()
+            ? "enter import · ← back"
+            : `enter or click select · i import${chosen().length ? ` ${chosen().length}` : ""}`}
+        </text>
+      }
     >
       <Show when={!error()} fallback={<text fg={theme.text.muted}>Could not read the import list: {error()}</text>}>
         <Show when={items()} fallback={<text fg={theme.text.muted}>Searching…</text>}>
@@ -147,22 +186,41 @@ export function DialogImport() {
             fallback={
               <box>
                 <For each={importSummary(chosen())}>{(l) => <text fg={theme.text.base}>{l}</text>}</For>
-                <text fg={theme.text.muted} wrapMode="word">
-                  MCP servers arrive off. Turn them on in /mcps.
-                </text>
+                <Show when={servers}>
+                  <text fg={theme.text.muted} wrapMode="word">
+                    They connect as soon as they are imported. Switch one off in /mcps.
+                  </text>
+                </Show>
               </box>
             }
           >
-            <Show when={flat().length} fallback={<text fg={theme.text.muted}>No user-level settings found in Claude Code, Codex or Cursor.</text>}>
-              <For each={groupImportItems(items()!)}>
-                {(g) => (
-                  <box>
-                    <text fg={theme.text.base}>{g.label}</text>
-                    <For each={g.items}>{(it) => row(it)}</For>
-                  </box>
-                )}
-              </For>
-              <For each={notes()}>{(n) => <text fg={theme.text.muted} wrapMode="word">Note: {n}</text>}</For>
+            <Show when={flat().length} fallback={
+                <text fg={theme.text.muted}>
+                  No {servers ? "MCP servers" : "skills"} found in Claude Code, Codex or Cursor.
+                </text>
+              }>
+              <scrollbox
+                ref={(r: ScrollBoxRenderable) => (scroll = r)}
+                // An explicit height: the smaller of what fits on screen and what the rows need (a heading per agent,
+                // two lines per item, one more for the highlighted item's environment line).
+                height={Math.min(listHeight(), groupImportItems(items()!).length + flat().length + 1)}
+                scrollAcceleration={getScrollAcceleration(config)}
+                scrollbarOptions={{ visible: false }}
+              >
+                <For each={groupImportItems(items()!)}>
+                  {(g) => (
+                    <box>
+                      <text fg={BRAND[g.source] ?? theme.text.base}>{g.label}</text>
+                      <For each={g.items}>{(it) => row(it)}</For>
+                    </box>
+                  )}
+                </For>
+              </scrollbox>
+              <Show when={servers}>
+                <text fg={theme.text.muted} wrapMode="word">
+                  Imported servers connect straight away. Switch one off in /mcps.
+                </text>
+              </Show>
             </Show>
           </Show>
         </Show>

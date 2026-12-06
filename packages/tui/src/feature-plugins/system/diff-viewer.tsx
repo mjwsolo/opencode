@@ -1268,7 +1268,7 @@ function DiffViewerHelpDialog(props: { context: Plugin.Context; single: boolean;
   return (
     <DialogLayout
       header={
-        <DialogHeader title="Diff shortcuts" closeLabel="esc close" onClose={() => props.context.ui.dialog.clear()} />
+        <DialogHeader title="Diff shortcuts" onClose={() => props.context.ui.dialog.clear()} />
       }
     >
       <scrollbox

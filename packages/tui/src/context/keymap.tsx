@@ -362,6 +362,15 @@ function useLeaderActive() {
 
 function useCommands(): Accessor<readonly KeymapCommand[]> {
   const value = useValue()
+  // Experimental commands follow their /settings switches; outside a config provider (tests) they stay hidden.
+  const config = (() => {
+    try {
+      return useConfig()
+    } catch {
+      return undefined
+    }
+  })()
+  const experimental = () => config?.data.experimental
   return useKeymapSelector((keymap) =>
     keymap
       .getCommandEntries({
@@ -393,7 +402,7 @@ function useCommands(): Accessor<readonly KeymapCommand[]> {
       })
       // Menu commands (slash or palette) only when on LocalCode's allowlist; plain
       // key bindings are unaffected.
-      .filter((command) => !(command.slash || command.palette) || offeredNames(command).length > 0),
+      .filter((command) => !(command.slash || command.palette) || offeredNames(command, experimental()).length > 0),
   )
 }
 

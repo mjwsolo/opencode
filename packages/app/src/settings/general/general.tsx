@@ -15,6 +15,7 @@ import {
 } from "@/settings/model"
 import { formatKeybind } from "@/shell/commands/command"
 import { SettingsList } from "@/settings/list"
+import { LocalCodePermissions } from "@/localcode/settings-rows"
 import { SettingsRow } from "@/settings/row"
 import { createShellOptions } from "./behavior"
 import { createOptimisticSetting, type ShellSettingsController } from "./controllers"
@@ -255,7 +256,7 @@ export const SettingsGeneral: Component = () => {
         <LanguageSetting />
 
         <WorkspaceDestinationSetting />
-        <AutoApprovePermissionsSetting />
+        <LocalCodePermissions fallback={<AutoApprovePermissionsSetting />} />
 
         <SettingsRow
           title={language.t("settings.general.row.showCustomAgents.title")}

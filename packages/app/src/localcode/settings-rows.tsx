@@ -1,0 +1,84 @@
+// The Mac's Permissions switches in the phone's Settings, as on the Mac (/settings: Permissions, Sandbox shell commands,
+// Allow network in sandbox). They read and write the same settings file, so both screens always agree. Without
+// LocalCode's model manager (not behind /remote) the page keeps its own row.
+import { Switch } from "@opencode/ui/switch"
+import { createResource, createSignal, Show, type JSX } from "solid-js"
+import { SettingsRow } from "@/settings/row"
+import { getSettings, localcodeAvailable, setSettings, type PhoneSettings } from "./sheet"
+
+export function LocalCodePermissions(props: { fallback: JSX.Element }) {
+  const [available] = createResource(localcodeAvailable)
+  const [settings, setLocal] = createSignal<PhoneSettings>()
+  const [error, setError] = createSignal("")
+  void localcodeAvailable().then((ok) => {
+    if (ok) void getSettings().then(setLocal, () => undefined)
+  })
+  // The report is written on the Mac (its Desktop) and also saved on the phone, ready to share.
+  const supportReport = async () => {
+    setError("")
+    try {
+      const res = await fetch("/localcode/support/report", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      })
+      const body = (await res.json()) as { text?: string; display?: string; error?: string }
+      if (!res.ok || !body.text) throw new Error(body.error || `LocalCode did not answer (${res.status})`)
+      const url = URL.createObjectURL(new Blob([body.text], { type: "text/plain" }))
+      const link = document.createElement("a")
+      link.href = url
+      link.download = (body.display ?? "localcode-support.txt").split("/").pop() ?? "localcode-support.txt"
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 10_000)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+  const change = (next: Partial<PhoneSettings>) =>
+    void setSettings(next).then(setLocal, (e) => setError(e instanceof Error ? e.message : String(e)))
+  return (
+    <Show when={available()} fallback={props.fallback}>
+      <Show when={settings()}>
+        {(s) => (
+          <>
+            <SettingsRow
+              title="Accept permission requests automatically"
+              description="Off: LocalCode asks before edits and commands. Leaving the sandbox and files outside the project always ask."
+            >
+              <div data-action="localcode-autoaccept">
+                <Switch checked={s().permissions === "autoaccept"} onChange={(on) => change({ permissions: on ? "autoaccept" : "prompt" })} />
+              </div>
+            </SettingsRow>
+            <SettingsRow title="Sandbox shell commands" description="Commands run in the macOS sandbox: the project and caches only, no secrets.">
+              <div data-action="localcode-sandbox">
+                <Switch checked={s().sandbox} onChange={(on) => change({ sandbox: on })} />
+              </div>
+            </SettingsRow>
+            <SettingsRow title="Allow network in sandbox" description="Off: sandboxed commands reach only this Mac.">
+              <div data-action="localcode-sandbox-network">
+                <Switch checked={s().sandbox_network} onChange={(on) => change({ sandbox_network: on })} />
+              </div>
+            </SettingsRow>
+            <SettingsRow
+              title="Create a support report"
+              description="A file to send the LocalCode team: no chats or code; keys, names and addresses removed. Read it before sending."
+            >
+              <button
+                type="button"
+                data-action="localcode-support-report"
+                class="rounded-[6px] border border-v2-border-border-muted px-3 py-1.5 text-[13px] text-v2-text-text-base"
+                onClick={() => void supportReport()}
+              >
+                Create
+              </button>
+            </SettingsRow>
+            <Show when={error()}>
+              <span class="px-1 text-[13px] text-v2-text-feedback-danger-base">{error()}</span>
+            </Show>
+          </>
+        )}
+      </Show>
+    </Show>
+  )
+}

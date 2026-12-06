@@ -25,10 +25,28 @@ export type RemoteState = {
   readonly addresses: ReadonlyArray<RemoteAddress>
   readonly devices: ReadonlyArray<RemoteDevice>
   readonly requests: ReadonlyArray<RemotePairingRequest>
-  readonly problem?: "no-tailscale" | "no-tailscale-cli"
+  readonly problem?: "no-tailscale" | "no-tailscale-cli" | "network-overlap"
+}
+
+export type RemoteTailscale = {
+  readonly installed: "daemon" | "app" | "none"
+  readonly backend?: string
+  readonly authURL?: string
+  readonly name?: string
+  readonly phones: ReadonlyArray<{ readonly name: string; readonly online: boolean }>
+  readonly install?: "pkg"
 }
 
 export type RemoteHost = {
+  /** Tailscale setup, so /remote can install and sign in without the owner leaving LocalCode. */
+  readonly tailscale: {
+    readonly status: () => Promise<RemoteTailscale>
+    readonly installSize: () => Promise<number | undefined>
+    readonly install: (onStep: (line: string) => void, signal?: AbortSignal) => Promise<void>
+    readonly connect: () => void
+    readonly open: (url: string) => void
+    readonly iphoneAppURL: string
+  }
   readonly state: () => RemoteState | undefined
   readonly start: () => Promise<RemoteState>
   readonly pair: () => { code: string; expiresIn: number }
@@ -37,9 +55,12 @@ export type RemoteHost = {
   /** Ends the current pairing code (called when /remote closes). */
   readonly cancelPairing: () => void
   readonly deny: (id: string) => void
-  readonly revoke: () => void
+  /** False when the sign-out could not be saved, so another LocalCode window may still accept those devices. */
+  readonly revoke: () => boolean
   readonly stop: () => Promise<void>
   readonly onChange: (listener: () => void) => () => void
+  /** Tells the phone which chat is open here, so it lands in the same one. */
+  readonly setCurrentSession: (sessionID: string | undefined) => void
 }
 
 let host: RemoteHost | undefined

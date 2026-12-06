@@ -32,6 +32,8 @@ export const Plugin = define({
           description: CustomizeLocalcodeDescription,
           path: AbsolutePath.make("skill://customize-localcode/SKILL.md"),
           content: CustomizeLocalcodeContent,
+          // LocalCode: built-in skills are typed with @ and their name; they are not listed in every request.
+          autoinvoke: false,
         }),
       )
       editor.add(
@@ -41,6 +43,7 @@ export const Plugin = define({
           description: REPORT_DESCRIPTION,
           path: AbsolutePath.make("skill://report/SKILL.md"),
           content: reportContent,
+          autoinvoke: false,
         }),
       )
     })

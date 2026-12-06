@@ -444,7 +444,7 @@ export const dict = {
     "Paste the full pairing link from /remote in LocalCode, or from Settings → Pairing on the server's computer.",
   "server.connect.password.prompt": "No pairing link?",
   "server.connect.password.use": "Use password",
-  "server.connect.password.hint": "To see it, run opencode service get password on the server's computer.",
+  "server.connect.password.hint": "Easier: type /remote in LocalCode on your Mac for a pairing link or QR code.",
   "server.connect.link.prompt": "Have a pairing link?",
   "server.connect.link.use": "Use pairing link",
   "server.connect.button": "Connect",

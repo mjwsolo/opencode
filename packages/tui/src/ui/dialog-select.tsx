@@ -673,7 +673,8 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
           props.onFilter?.(e)
         })
       }}
-      focusedBackgroundColor={theme.background.formfield.focused}
+      // In an outlined menu the search line has no box of its own: a filled field read as a second panel.
+      focusedBackgroundColor={outlined() ? RGBA.fromInts(0, 0, 0, 0) : theme.background.formfield.focused}
       cursorColor={searchCursorColor()}
       cursorStyle={cursorStyle()}
       focusedTextColor={newDesigns() ? theme.text.formfield.base : theme.text.formfield.focused}

@@ -756,7 +756,6 @@ export const builtins = compose({
   context,
   btw,
   debug: { ...debug, mainEntry: () => import("./debug/main") },
-  terminal,
   file,
   review,
   details,
@@ -767,7 +766,6 @@ export const builtins = compose({
   wsl: { ...wsl, mainEntry: () => import("./wsl/main") },
   "microsoft-office": microsoftOffice,
   sources,
-  goal,
 })
 ```
 
@@ -781,7 +779,7 @@ export const builtins = compose({
   context: { ...context, windowEntry: eager(contextRenderer) },
   btw: { ...btw, windowEntry: eager(btwRenderer) },
   debug: { ...debug, windowEntry: eager(debugRenderer) },
-  terminal: { ...terminal, windowEntry: eager(terminalRenderer) },
+  // LocalCode: no terminal pane; its PTY helper is not part of LocalCode (run commands through the agent).
   file: { ...file, windowEntry: eager(fileRenderer) },
   review: { ...review, windowEntry: eager(reviewRenderer) },
   details: { ...details, windowEntry: eager(detailsRenderer) },
@@ -792,7 +790,6 @@ export const builtins = compose({
   wsl: { ...wsl, windowEntry: eager(wslRenderer) },
   "microsoft-office": { ...microsoftOffice, windowEntry: eager(microsoftOfficeRenderer) },
   sources: { ...sources, windowEntry: eager(sourcesRenderer) },
-  goal: { ...goal, windowEntry: eager(goalRenderer) },
 })
 ```
 

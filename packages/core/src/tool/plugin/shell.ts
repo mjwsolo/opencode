@@ -144,12 +144,16 @@ const notify = Effect.fnUntraced(function* (
     readonly shellID: string
     readonly command: string
     readonly settled: Deferred.Deferred<Output>
+    /** For a sandboxed command: removes risky git settings it added, returning what was removed. */
+    readonly guard?: () => string[]
   },
 ) {
   const info = (yield* jobs.wait({ id: input.id })).info
   if (!info || info.status === "running") return
+  const removed = input.guard?.() ?? []
   const output = info.status === "completed" ? yield* Deferred.await(input.settled) : undefined
-  const text = output ? (info.output ?? "") : info.status === "error" ? (info.error ?? "Command failed") : "Cancelled"
+  const base = output ? (info.output ?? "") : info.status === "error" ? (info.error ?? "Command failed") : "Cancelled"
+  const text = removed.length ? `${base}\n\n${ShellSandbox.gitGuardNotice(removed)}` : base
   // A session deleted while its command ran has no one left to tell.
   yield* sessions
     .synthetic({
@@ -336,7 +340,8 @@ export const Plugin = {
       shellID: string,
       command: string,
       settled: Deferred.Deferred<Output>,
-    ) => shell.watch(notify(sessions, jobs, { sessionID, id, shellID, command, settled }))
+      guard?: () => string[],
+    ) => shell.watch(notify(sessions, jobs, { sessionID, id, shellID, command, settled, guard }))
 
     // Stops the command of a call the user asked to stop, and fails the call with the output so far. The command
     // stays observable, output file included.
@@ -389,118 +394,151 @@ export const Plugin = {
                 // same external-directory questions again nor moves the working directory.
                 let prepared: { readonly cwd: string; readonly timeout: number } | undefined
                 let pid: number | undefined
-                const attempt = (sandbox: ShellSandbox.Options | undefined) => Effect.gen(function* () {
-                  const info = yield* shell.create(
-                    {
-                      command: input.command,
-                      cwd: input.workdir,
-                      timeout,
-                      shell: yield* compatibleShell,
-                      metadata: { sessionID: context.sessionID },
-                      waited: input.background !== true,
-                      sandbox,
-                      toolCall: {
-                        sessionID: context.sessionID,
-                        assistantMessageID: context.messageID,
-                        callID: context.id,
-                      },
-                    },
-                    (invocation) =>
-                      Effect.gen(function* () {
-                        invocation.env.AGENT = "1"
-                        invocation.env.OPENCODE = "1"
-                        invocation.env.AI_AGENT ||= "opencode"
-                        invocation.env.OPENCODE_SESSION_ID = context.sessionID
-                        if (prepared) {
-                          invocation.cwd = prepared.cwd
-                          finalTimeout = prepared.timeout
-                          if (input.background !== true) invocation.timeout = 0
-                          return
-                        }
-                        // Asking for permission can take a while; a stop then ends the call before any command starts.
-                        finalTimeout = yield* restore(
-                          Effect.raceFirst(
-                            prepare(invocation, context),
-                            Deferred.await(stopped).pipe(
-                              Effect.andThen(
-                                Effect.fail(
-                                  new ToolFailure({ message: "Command interrupted by the user before it started." }),
-                                ),
-                              ),
-                            ),
-                          ),
-                        )
-                        prepared = { cwd: invocation.cwd, timeout: finalTimeout }
-                        // A foreground timeout moves the command to the background instead of stopping it.
-                        if (input.background !== true) invocation.timeout = 0
-                      }),
-                  )
-                  pid = info.pid
-                  yield* context.progress({ shellID: info.id })
-
-                  const { job, settled } = yield* startJob(jobs, shell, {
-                    sessionID: context.sessionID,
-                    info,
-                    timeout: () => finalTimeout,
-                  })
-                  // Stopped while the command was starting: stop it now.
-                  if (yield* Deferred.isDone(stopped)) return yield* cancelled(info, job.id)
-
-                  if (input.background === true) {
-                    yield* jobs.background(job.id)
-                    yield* notifyWhenDone(context.sessionID, job.id, info.id, info.command, settled)
-                    return backgroundResult(info, yield* Clock.currentTimeMillis)
-                  }
-
-                  const waiting = jobs.block({ id: job.id, sessionID: context.sessionID })
-                  const blocked =
-                    finalTimeout > 0
-                      ? waiting.pipe(
-                          Effect.timeoutOption(finalTimeout),
-                          Effect.flatMap((result) =>
-                            Option.isSome(result)
-                              ? Effect.succeed(result.value)
-                              : jobs
-                                  .background(job.id)
-                                  .pipe(
-                                    Effect.map((info) =>
-                                      info ? { type: "backgrounded" as const, info, timedOut: true } : undefined,
+                // Risky git settings a sandboxed command adds are removed once it ends (`ShellSandbox.guardGitConfig`).
+                // A command moved to the background is checked when it ends instead.
+                let removed: string[] = []
+                let handedOff = false
+                const attempt = (sandbox: ShellSandbox.Options | undefined) =>
+                  Effect.gen(function* () {
+                    const baseline = sandbox ? ShellSandbox.gitBaseline(sandbox.project) : undefined
+                    const guard = () =>
+                      sandbox && baseline ? ShellSandbox.guardGitConfig(sandbox.project, baseline) : []
+                    const run = Effect.gen(function* () {
+                      const info = yield* shell.create(
+                        {
+                          command: input.command,
+                          cwd: input.workdir,
+                          timeout,
+                          shell: yield* compatibleShell,
+                          metadata: { sessionID: context.sessionID },
+                          waited: input.background !== true,
+                          sandbox,
+                          toolCall: {
+                            sessionID: context.sessionID,
+                            assistantMessageID: context.messageID,
+                            callID: context.id,
+                          },
+                        },
+                        (invocation) =>
+                          Effect.gen(function* () {
+                            invocation.env.AGENT = "1"
+                            invocation.env.OPENCODE = "1"
+                            invocation.env.AI_AGENT ||= "opencode"
+                            invocation.env.OPENCODE_SESSION_ID = context.sessionID
+                            if (prepared) {
+                              invocation.cwd = prepared.cwd
+                              finalTimeout = prepared.timeout
+                              if (input.background !== true) invocation.timeout = 0
+                              return
+                            }
+                            // Asking for permission can take a while; a stop then ends the call before any command starts.
+                            finalTimeout = yield* restore(
+                              Effect.raceFirst(
+                                prepare(invocation, context),
+                                Deferred.await(stopped).pipe(
+                                  Effect.andThen(
+                                    Effect.fail(
+                                      new ToolFailure({
+                                        message: "Command interrupted by the user before it started.",
+                                      }),
                                     ),
                                   ),
-                          ),
-                        )
-                      : waiting
-                  // A user's stop arrives through `cancel`. Any interrupt stops the command too, unless the server is
-                  // handing its daemon over: then the command and its job keep running, and the next server takes the
-                  // call over and moves the command to the background.
-                  const outcome = yield* restore(
-                    Effect.raceFirst(
-                      blocked.pipe(Effect.map((result) => ({ type: "settled" as const, result }))),
-                      Deferred.await(stopped).pipe(Effect.as({ type: "cancelled" as const })),
-                    ),
-                  ).pipe(
-                    Effect.onInterrupt(() =>
-                      shell.handoffPrepared() ? Effect.void : jobs.cancel(job.id).pipe(Effect.ignore),
-                    ),
-                  )
-                  if (outcome.type === "cancelled") return yield* cancelled(info, job.id)
-                  const result = outcome.result
-                  if (result?.type === "backgrounded") {
-                    yield* shell.timeout(info.id, 0)
-                    const elapsed = "timedOut" in result ? finalTimeout : undefined
-                    finalTimeout = 0
-                    yield* notifyWhenDone(context.sessionID, job.id, info.id, info.command, settled)
-                    return backgroundResult(info, yield* Clock.currentTimeMillis, elapsed)
-                  }
-                  if (result?.info.status === "error")
-                    return yield* Effect.fail(new Error(result.info.error ?? "Command failed"))
-                  if (result?.info.status === "cancelled") return yield* Effect.fail(new Error("Command cancelled"))
+                                ),
+                              ),
+                            )
+                            prepared = { cwd: invocation.cwd, timeout: finalTimeout }
+                            // A foreground timeout moves the command to the background instead of stopping it.
+                            if (input.background !== true) invocation.timeout = 0
+                          }),
+                      )
+                      pid = info.pid
+                      yield* context.progress({ shellID: info.id })
 
-                  return yield* Deferred.await(settled)
-                })
+                      const { job, settled } = yield* startJob(jobs, shell, {
+                        sessionID: context.sessionID,
+                        info,
+                        timeout: () => finalTimeout,
+                      })
+                      // Stopped while the command was starting: stop it now.
+                      if (yield* Deferred.isDone(stopped)) return yield* cancelled(info, job.id)
+
+                      if (input.background === true) {
+                        yield* jobs.background(job.id)
+                        handedOff = true
+                        yield* notifyWhenDone(context.sessionID, job.id, info.id, info.command, settled, guard)
+                        return backgroundResult(info, yield* Clock.currentTimeMillis)
+                      }
+
+                      const waiting = jobs.block({ id: job.id, sessionID: context.sessionID })
+                      const blocked =
+                        finalTimeout > 0
+                          ? waiting.pipe(
+                              Effect.timeoutOption(finalTimeout),
+                              Effect.flatMap((result) =>
+                                Option.isSome(result)
+                                  ? Effect.succeed(result.value)
+                                  : jobs
+                                      .background(job.id)
+                                      .pipe(
+                                        Effect.map((info) =>
+                                          info ? { type: "backgrounded" as const, info, timedOut: true } : undefined,
+                                        ),
+                                      ),
+                              ),
+                            )
+                          : waiting
+                      // A user's stop arrives through `cancel`. Any interrupt stops the command too, unless the server is
+                      // handing its daemon over: then the command and its job keep running, and the next server takes the
+                      // call over and moves the command to the background.
+                      const outcome = yield* restore(
+                        Effect.raceFirst(
+                          blocked.pipe(Effect.map((result) => ({ type: "settled" as const, result }))),
+                          Deferred.await(stopped).pipe(Effect.as({ type: "cancelled" as const })),
+                        ),
+                      ).pipe(
+                        Effect.onInterrupt(() =>
+                          shell.handoffPrepared() ? Effect.void : jobs.cancel(job.id).pipe(Effect.ignore),
+                        ),
+                      )
+                      if (outcome.type === "cancelled") return yield* cancelled(info, job.id)
+                      const result = outcome.result
+                      if (result?.type === "backgrounded") {
+                        yield* shell.timeout(info.id, 0)
+                        const elapsed = "timedOut" in result ? finalTimeout : undefined
+                        finalTimeout = 0
+                        handedOff = true
+                        yield* notifyWhenDone(context.sessionID, job.id, info.id, info.command, settled, guard)
+                        return backgroundResult(info, yield* Clock.currentTimeMillis, elapsed)
+                      }
+                      if (result?.info.status === "error")
+                        return yield* Effect.fail(new Error(result.info.error ?? "Command failed"))
+                      if (result?.info.status === "cancelled") return yield* Effect.fail(new Error("Command cancelled"))
+
+                      return yield* Deferred.await(settled)
+                    })
+                    return yield* run.pipe(
+                      Effect.ensuring(
+                        Effect.sync(() => {
+                          if (!handedOff) removed = [...removed, ...guard()]
+                        }),
+                      ),
+                    )
+                  })
+                // The foreground result says what the guard removed, so the model does not count on it.
+                const noted = <A>(result: A): A =>
+                  removed.length &&
+                  typeof result === "object" &&
+                  result !== null &&
+                  "output" in result &&
+                  typeof result.output === "string"
+                    ? {
+                        ...result,
+                        output: `${result.output ? `${result.output}\n\n` : ""}${ShellSandbox.gitGuardNotice(removed)}`,
+                      }
+                    : result
                 return yield* Effect.gen(function* () {
                   const sandbox = ShellSandbox.options(ShellSandbox.readSettings(global.config), location.directory)
-                  const first = yield* attempt(sandbox)
+                  const first = noted(yield* attempt(sandbox))
                   if (
                     !sandbox ||
                     input.background === true ||
@@ -510,7 +548,9 @@ export const Plugin = {
                   )
                     return first
                   // A failure that names no sandbox denial in the system log is an ordinary failure.
-                  const found = yield* Effect.promise(() => ShellSandbox.denials(pid, Math.ceil(first.wallTimeSeconds) + 3))
+                  const found = yield* Effect.promise(() =>
+                    ShellSandbox.denials(pid, Math.ceil(first.wallTimeSeconds) + 3),
+                  )
                   if (found.length === 0) return first
                   const blocked = `${first.output ? `${first.output}\n\n` : ""}${ShellSandbox.describe(found)}`
                   // Auto-approve never answers this one: leaving the sandbox needs a person's yes.
@@ -530,7 +570,9 @@ export const Plugin = {
                       const error = Cause.squash(cause)
                       if (error instanceof Permission.DeclinedError)
                         return Effect.fail(
-                          new ToolFailure({ message: `${blocked}\n\nThe user declined running it outside the sandbox. Do not make this change another way (another command, the write or edit tool, a script); tell the user it was not done.` }),
+                          new ToolFailure({
+                            message: `${blocked}\n\nThe user declined running it outside the sandbox. Do not make this change another way (another command, the write or edit tool, a script); tell the user it was not done.`,
+                          }),
                         )
                       if (error instanceof Permission.CorrectedError)
                         return Effect.fail(
@@ -545,7 +587,7 @@ export const Plugin = {
                       return Effect.failCause(cause) as unknown as Effect.Effect<never, ToolFailure>
                     }),
                   )
-                  return yield* attempt(undefined)
+                  return noted(yield* attempt(undefined))
                 }).pipe(Effect.ensuring(listener ? Fiber.interrupt(listener) : Effect.void))
               }),
             ).pipe(

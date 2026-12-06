@@ -95,7 +95,12 @@ describe("ShellSandbox.profile", () => {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "sbx-")))
     try {
       const run = (script: string) => {
-        const wrapped = ShellSandbox.wrap("/bin/sh", ["-c", script], { ...options, project: root, home: os.homedir(), tmp: os.tmpdir() }, "darwin")
+        const wrapped = ShellSandbox.wrap(
+          "/bin/sh",
+          ["-c", script],
+          { ...options, project: root, home: os.homedir(), tmp: os.tmpdir() },
+          "darwin",
+        )
         return spawnSync(wrapped.program, [...wrapped.args], { cwd: root, encoding: "utf8" })
       }
       expect(run("echo ok > inside && cat inside").stdout).toBe("ok\n")
@@ -119,7 +124,8 @@ describe("ShellSandbox settings", () => {
     }
   }
 
-  test("default on, network on", () => withConfig(undefined, (dir) => expect(ShellSandbox.readSettings(dir)).toEqual({ enabled: true, network: true })))
+  test("default on, network on", () =>
+    withConfig(undefined, (dir) => expect(ShellSandbox.readSettings(dir)).toEqual({ enabled: true, network: true })))
   test("reads the switches", () =>
     withConfig('{ "session": { "sandbox": false, "sandbox_network": false }, }', (dir) =>
       expect(ShellSandbox.readSettings(dir)).toEqual({ enabled: false, network: false }),
@@ -143,11 +149,7 @@ describe("ShellSandbox denials", () => {
 
   test("lists distinct denied operations and keeps paths with spaces", () => {
     const found = ShellSandbox.parseDenials(log)
-    expect(found.map((item) => item.target)).toEqual([
-      "/Users/x/.ssh/id_rsa",
-      "/Users/x/my file (1)",
-      "1.2.3.4:443",
-    ])
+    expect(found.map((item) => item.target)).toEqual(["/Users/x/.ssh/id_rsa", "/Users/x/my file (1)", "1.2.3.4:443"])
   })
 
   test("filters to the command's process family", () => {
@@ -193,18 +195,33 @@ describe("ShellSandbox.scrubEnv", () => {
       TOKENIZERS_PARALLELISM: "false",
       SSH_AUTH_SOCK: "/s",
     }
-    expect(Object.keys(ShellSandbox.scrubEnv(env)).sort()).toEqual(["HOME", "KEYBOARD", "PATH", "SSH_AUTH_SOCK", "TOKENIZERS_PARALLELISM"])
+    // SSH_AUTH_SOCK too: the agent's keys would sign for the command even though ~/.ssh is unreadable.
+    expect(Object.keys(ShellSandbox.scrubEnv(env)).sort()).toEqual([
+      "HOME",
+      "KEYBOARD",
+      "PATH",
+      "TOKENIZERS_PARALLELISM",
+    ])
   })
 
-  test("keeps the variables LocalCode passes to its tools", () => {
-    const env = { OPENCODE_SESSION_ID: "s", LOCALCODE_SERVER_KEY: "k", OPENCODE_SERVER_PASSWORD: "p" }
-    expect(ShellSandbox.scrubEnv(env)).toEqual(env)
+  test("drops LocalCode's own credentials and keeps its other variables", () => {
+    const env = {
+      OPENCODE_SESSION_ID: "s",
+      LOCALCODE_CONTROL_URL: "http://127.0.0.1:8323",
+      LOCALCODE_CONTROL_TOKEN: "t",
+      LOCALCODE_SERVER_KEY: "k",
+      OPENCODE_SERVER_PASSWORD: "p",
+    }
+    expect(ShellSandbox.scrubEnv(env)).toEqual({
+      OPENCODE_SESSION_ID: "s",
+      LOCALCODE_CONTROL_URL: "http://127.0.0.1:8323",
+    })
   })
 })
 
-
 test("file tools see the same protected and secret paths as the shell profile", () => {
-  const home = "/Users/u", project = "/Users/u/code/app"
+  const home = "/Users/u",
+    project = "/Users/u/code/app"
   const kind = (p: string) => ShellSandbox.fileProtection(p, project, home)
   expect(kind("/Users/u/.zshrc")).toBe("protected")
   expect(kind("/Users/u/.ZSHRC")).toBe("protected")
@@ -217,6 +234,11 @@ test("file tools see the same protected and secret paths as the shell profile", 
   expect(kind("/Users/u/code/app/src/main.ts")).toBeUndefined()
   expect(kind("/Users/u/code/app/.gitignore")).toBeUndefined()
   expect(kind("/Users/u/notes.txt")).toBeUndefined()
+  expect(kind("/Users/u/.cargo/bin/git")).toBe("protected")
+  expect(kind("/Users/u/.local/share/uv/tools/x/bin/x")).toBe("protected")
+  expect(kind("/Users/u/.cargo/registry/cache/x.crate")).toBeUndefined()
+  expect(kind("/Users/u/.codex/auth.json")).toBe("secret")
+  expect(kind("/Users/u/.claude.json")).toBe("secret")
 })
 
 test("the profile blocks container daemons", () => {

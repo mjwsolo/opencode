@@ -26,6 +26,13 @@ import { toolFailure } from "../runtime.js"
 
 export const name = "shell"
 export const DEFAULT_TIMEOUT_MS = 2 * 60 * 1_000
+// LocalCode: a foreground command still running at its timeout moves to the background, where it used to
+// run with no limit. A hung test then never ended: the model, told it would be woken when the command
+// finished, stopped and reported success, and a headless run waited on the job forever. It is now stopped
+// once it has run this long in total, and the session is told it timed out.
+// Mutable only so tests need not wait ten minutes.
+export const backgrounded = { minimumMs: 10 * 60 * 1_000 }
+export const backgroundedLimit = (timeout: number) => Math.max(backgrounded.minimumMs, 5 * timeout)
 // How long a call the user interrupted waits for its stopped command to exit before settling with the output so far.
 const INTERRUPT_WAIT = "500 millis"
 
@@ -47,7 +54,7 @@ const description = (shell?: string) =>
     "Prefer dedicated tools over shell commands when possible.",
     "When output is large, the full result is saved to a file and a truncated preview is returned.",
     "Rely on automatic truncation unless filtering the output is more useful.",
-    "Commands still running after their timeout move to the background.",
+    "Commands still running after their timeout move to the background, and are stopped if still running at 5 times their timeout (at least 10 minutes).",
     "Background commands return immediately, and you will be notified when they complete.",
     "The current session ID is available in the OPENCODE_SESSION_ID environment variable.",
   ].join(" ")
@@ -59,7 +66,7 @@ export const Input = Schema.Struct({
       "Working directory to execute the command in. Defaults to the current working directory. When possible, avoid changing directories in the command and set the working directory here instead.",
   }),
   timeout: Schema.optionalKey(NonNegativeInt).annotate({
-    description: `Optional timeout in milliseconds (default ${DEFAULT_TIMEOUT_MS}). When it expires, a foreground command moves to the background and a background command is stopped.`,
+    description: `Optional timeout in milliseconds (default ${DEFAULT_TIMEOUT_MS}). When it expires, a foreground command moves to the background (stopped at 5 times the timeout, at least 10 minutes) and a background command is stopped.`,
   }),
   background: Schema.optionalKey(Schema.Boolean).annotate({
     description:
@@ -503,8 +510,10 @@ export const Plugin = {
                       if (outcome.type === "cancelled") return yield* cancelled(info, job.id)
                       const result = outcome.result
                       if (result?.type === "backgrounded") {
-                        yield* shell.timeout(info.id, 0)
                         const elapsed = "timedOut" in result ? finalTimeout : undefined
+                        // A command moved for outliving its timeout is stopped at the backgrounded limit; one the user
+                        // sent to the background keeps running until it ends.
+                        yield* shell.timeout(info.id, elapsed ? backgroundedLimit(elapsed) - elapsed : 0)
                         finalTimeout = 0
                         handedOff = true
                         yield* notifyWhenDone(context.sessionID, job.id, info.id, info.command, settled, guard)

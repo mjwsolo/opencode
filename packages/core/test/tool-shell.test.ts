@@ -1521,6 +1521,38 @@ describe("ShellTool", () => {
     }),
   )
 
+  it.live("stops a hung command once it has run its backgrounded limit, and tells the session it timed out", () =>
+    withTempDir((tmp) => {
+      reset()
+      const minimum = ShellTool.backgrounded.minimumMs
+      ShellTool.backgrounded.minimumMs = 300
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const notices = yield* Queue.unbounded<any>()
+          yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter((event) => event.data.sessionID === sessionID && event.data.item.type === "synthetic"),
+            Stream.runForEach((event) => Queue.offer(notices, event.data.item.payload)),
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          // Never released: a test suite that hangs.
+          const result = yield* executeTool(
+            registry,
+            call({ command: progressOverflowCommand(6, "never"), timeout: 10 }, "call-hung"),
+          )
+          expect(result.metadata).toMatchObject({ status: "running" })
+          const id = ID.make(String(result.metadata?.shellID))
+          const finished = yield* (yield* Shell.Service).wait(id)
+          expect(finished.status).toBe("timeout")
+          expect(yield* Queue.take(notices)).toMatchObject({
+            text: expect.stringContaining("timed out"),
+            metadata: { source: "shell", shellID: id },
+          })
+        }),
+      ).pipe(Effect.ensuring(Effect.sync(() => (ShellTool.backgrounded.minimumMs = minimum))))
+    }),
+  )
+
   it.live("returns a fast foreground result directly", () =>
     withTempDir((tmp) => {
       reset()

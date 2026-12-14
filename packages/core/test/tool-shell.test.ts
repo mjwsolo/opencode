@@ -1545,7 +1545,9 @@ describe("ShellTool", () => {
           const finished = yield* (yield* Shell.Service).wait(id)
           expect(finished.status).toBe("timeout")
           expect(yield* Queue.take(notices)).toMatchObject({
-            text: expect.stringContaining("timed out"),
+            text: expect.stringContaining(
+              "Command timed out after 0.3 seconds. If it needs longer and isn't waiting for input, rerun with a larger timeout.",
+            ),
             metadata: { source: "shell", shellID: id },
           })
         }),

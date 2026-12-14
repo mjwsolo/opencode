@@ -514,7 +514,9 @@ export const Plugin = {
                         // A command moved for outliving its timeout is stopped at the backgrounded limit; one the user
                         // sent to the background keeps running until it ends.
                         yield* shell.timeout(info.id, elapsed ? backgroundedLimit(elapsed) - elapsed : 0)
-                        finalTimeout = 0
+                        // The stopped command's notice then reads "timed out after <limit> seconds ... rerun with a
+                        // larger timeout", so a long but legitimate build can be rerun.
+                        finalTimeout = elapsed ? backgroundedLimit(elapsed) : 0
                         handedOff = true
                         yield* notifyWhenDone(context.sessionID, job.id, info.id, info.command, settled, guard)
                         return backgroundResult(info, yield* Clock.currentTimeMillis, elapsed)

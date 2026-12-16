@@ -11,7 +11,8 @@ import { formatServerError } from "@/runtime/server/errors"
 import { showToast } from "@/shell/notifications/toast"
 import { toaster } from "@opencode/ui/toast"
 import { createConfigReloadState, transitionConfigReload, type ConfigReloadEvent } from "@/composer/reload-machine"
-import { createResource } from "solid-js"
+import { createEffect, createResource, untrack } from "solid-js"
+import { isThinking, levelToApply, setThinkingSetting, thinkingLevel, thinkingSetting } from "@/localcode/thinking"
 
 const withCategory = (category: string) => {
   return (option: Omit<CommandOption, "category">): CommandOption => ({
@@ -83,6 +84,21 @@ export const useComposerCommands = (input: { model?: ModelSelection } = {}) => {
       dialog.show(() => <DialogLocalCode model={model} start={start} />),
     )
 
+  // Settings > Thinking, as on the Mac: read from the Mac's settings, and LocalCode's model uses its nearest level.
+  // A level picked by hand stays until the setting changes or another model loads.
+  createEffect(() => {
+    if (!localcode() || thinkingSetting() !== undefined) return
+    void import("@/localcode/sheet")
+      .then(({ getSettings }) => getSettings())
+      .then((s) => setThinkingSetting(s.reasoning ?? "off"), () => setThinkingSetting("off"))
+  })
+  createEffect(() => {
+    const current = model.current()
+    if (!localcode() || current?.provider.id !== "localcode") return
+    const next = levelToApply(thinkingSetting(), current.id, model.variant.list())
+    if (next && untrack(() => model.variant.current()) !== next.level) model.variant.set(next.level)
+  })
+
   // On the phone the one model screen is LocalCode's: it can switch and download, the generic list cannot.
   const chooseModel = () => {
     if (localcode()) return openLocalCode("models")
@@ -152,16 +168,18 @@ export const useComposerCommands = (input: { model?: ModelSelection } = {}) => {
           dialog.show(() => <DialogMcp directory={workspace().directory} />),
         ),
     }),
-    // /thinking, as on the Mac: turns the model's thinking variant on or off when it has one.
+    // /thinking: turns this model's thinking on (at the Settings level, else medium) or off. Settings > Thinking sets
+    // it for every model; the composer's level menu picks an exact level.
     modelCommand({
       id: "localcode.thinking",
-      title: model.variant.current() === "thinking" ? "Turn thinking off" : "Turn thinking on",
+      title: isThinking(model.variant.current()) ? "Turn thinking off" : "Turn thinking on",
       description: "Thinking is slower and shows its reasoning",
       slash: "thinking",
-      disabled: !model.variant.list().includes("thinking"),
+      disabled: !model.variant.list().some(isThinking),
       onSelect: () => {
-        const on = model.variant.current() === "thinking"
-        model.variant.set(on ? "none" : "thinking")
+        const on = isThinking(model.variant.current())
+        const setting = thinkingSetting()
+        model.variant.set(thinkingLevel(on ? "off" : setting && setting !== "off" ? setting : "medium", model.variant.list()))
         showToast({ title: on ? "Thinking off" : "Thinking on: slower, shows reasoning" })
       },
     }),

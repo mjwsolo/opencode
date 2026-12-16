@@ -1,10 +1,12 @@
 // The Mac's Permissions switches in the phone's Settings, as on the Mac (/settings: Permissions, Sandbox shell commands,
 // Allow network in sandbox). They read and write the same settings file, so both screens always agree. Without
 // LocalCode's model manager (not behind /remote) the page keeps its own row.
+import { Select } from "@opencode/ui/select"
 import { Switch } from "@opencode/ui/switch"
 import { createResource, createSignal, Show, type JSX } from "solid-js"
 import { SettingsRow } from "@/settings/row"
 import { getSettings, localcodeAvailable, setSettings, type PhoneSettings } from "./sheet"
+import { setThinkingSetting, THINKING_LABELS, THINKING_SETTING } from "./thinking"
 
 export function LocalCodePermissions(props: { fallback: JSX.Element }) {
   const [available] = createResource(localcodeAvailable)
@@ -36,12 +38,36 @@ export function LocalCodePermissions(props: { fallback: JSX.Element }) {
     }
   }
   const change = (next: Partial<PhoneSettings>) =>
-    void setSettings(next).then(setLocal, (e) => setError(e instanceof Error ? e.message : String(e)))
+    void setSettings(next).then(
+      (saved) => {
+        setLocal(saved)
+        if (saved.reasoning) setThinkingSetting(saved.reasoning)
+      },
+      (e) => setError(e instanceof Error ? e.message : String(e)),
+    )
   return (
     <Show when={available()} fallback={props.fallback}>
       <Show when={settings()}>
         {(s) => (
           <>
+            <Show when={s().reasoning}>
+              {(reasoning) => (
+                <SettingsRow
+                  title="Thinking"
+                  description="How long models that can reason think before answering: more is slower, sometimes better. Each model uses its nearest level."
+                >
+                  <Select
+                    data-action="localcode-thinking"
+                    options={[...THINKING_SETTING]}
+                    current={reasoning()}
+                    label={(value) => THINKING_LABELS[value]}
+                    placement="bottom-end"
+                    gutter={6}
+                    onSelect={(value) => value && value !== reasoning() && change({ reasoning: value })}
+                  />
+                </SettingsRow>
+              )}
+            </Show>
             <SettingsRow
               title="Accept permission requests automatically"
               description="Off: LocalCode asks before edits and commands. Leaving the sandbox and files outside the project always ask."

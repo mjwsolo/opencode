@@ -6,6 +6,7 @@ import { Button } from "@opencode/ui/button"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { load } from "./load"
 import { countLabel, hfRowName, hfSections, type HfResult } from "./hf"
+import type { ThinkingSetting } from "./thinking"
 import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 import { createSignal, For, Match, onCleanup, Show, Switch } from "solid-js"
 import type { ModelSelection } from "@/providers/models/selection"
@@ -1016,6 +1017,7 @@ export type PhoneSettings = {
   sandbox_network: boolean
   permissions: "prompt" | "autoaccept"
   disabled_skills: string[]
+  reasoning?: ThinkingSetting
 }
 
 export const getSettings = () => get<PhoneSettings>("/settings")

@@ -6,6 +6,7 @@ import { mkdtempSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { RemoteAccess } from "../src/services/remote-access"
+import { RemoteHost } from "../src/services/remote-host"
 
 // Audit log and sign-out file go to a throwaway folder, never the real one in HOME.
 process.env.LOCALCODE_AGENT_RUN_DIR = mkdtempSync(path.join(os.tmpdir(), "remote-access-test-"))
@@ -717,9 +718,9 @@ describe("the phone lands in the chat open on the Mac", () => {
 })
 
 describe("the Mac's session switches from the phone", () => {
-  let stored: RemoteAccess.PhoneSettings = { sandbox: true, sandbox_network: true, permissions: "prompt", disabled_skills: [] }
+  let stored: RemoteAccess.PhoneSettings = { sandbox: true, sandbox_network: true, permissions: "prompt", disabled_skills: [], reasoning: "off" }
   beforeEach(async () => {
-    stored = { sandbox: true, sandbox_network: true, permissions: "prompt", disabled_skills: [] }
+    stored = { sandbox: true, sandbox_network: true, permissions: "prompt", disabled_skills: [], reasoning: "off" }
     await remote.stop()
     remote = RemoteAccess.make({
       target: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`,
@@ -745,6 +746,11 @@ describe("the Mac's session switches from the phone", () => {
   test("only the four switches, with exact types, from a paired same-origin phone", async () => {
     expect(RemoteAccess.settingsChange({ sandbox: false })).toEqual({ sandbox: false })
     expect(RemoteAccess.settingsChange({ disabled_skills: ["tidy", "tidy"] })).toEqual({ disabled_skills: ["tidy"] })
+    expect(RemoteAccess.settingsChange({ reasoning: "high" })).toEqual({ reasoning: "high" })
+    expect(RemoteAccess.settingsChange({ reasoning: "on" })).toBeUndefined()
+    expect(RemoteHost.phoneSettings({ session: { reasoning: "on" } }).reasoning).toBe("medium")
+    expect(RemoteHost.phoneSettings({ session: { reasoning: "loud" } }).reasoning).toBe("off")
+    expect(RemoteHost.phoneSettings({}).reasoning).toBe("off")
     for (const bad of [{}, [], null, { sandbox: "false" }, { permissions: "yolo" }, { model: "x" }, { sandbox: true, shell: "rm" }, { disabled_skills: ["../x"] }])
       expect(RemoteAccess.settingsChange(bad)).toBeUndefined()
     expect((await fetch(`${base}/localcode/settings`)).status).toBe(401)
@@ -770,7 +776,7 @@ describe("the Mac's session switches from the phone", () => {
       body: JSON.stringify({ sandbox: false, permissions: "autoaccept" }),
     })
     expect(ok.status).toBe(200)
-    expect(stored).toEqual({ sandbox: false, sandbox_network: true, permissions: "autoaccept", disabled_skills: [] })
+    expect(stored).toEqual({ sandbox: false, sandbox_network: true, permissions: "autoaccept", disabled_skills: [], reasoning: "off" })
     expect(seen.some((call) => call.url?.startsWith("/localcode"))).toBe(false)
   })
 })

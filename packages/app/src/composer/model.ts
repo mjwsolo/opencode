@@ -514,7 +514,11 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
         options: () => {
           const preview = adapter.controls().model.preview
 
-          return (preview ? ["default", ...preview.variants] : variants()).map((value) => ({ id: value, label: value }))
+          // LocalCode: no level is the model's default, thinking off (as the Mac's /effort menu says).
+          return (preview ? ["default", ...preview.variants] : variants()).map((value) => ({
+            id: value,
+            label: value === "default" ? "Off" : value,
+          }))
         },
         current: () =>
           adapter.controls().model.preview?.variant ??

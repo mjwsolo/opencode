@@ -44,6 +44,13 @@ export function phoneSettings(info: any): RemoteAccess.PhoneSettings {
     sandbox_network: session.sandbox_network !== false,
     permissions: session.permissions === "autoaccept" ? "autoaccept" : "prompt",
     disabled_skills: Array.isArray(session.disabled_skills) ? session.disabled_skills : [],
+    // "on" is the old on/off setting, read as medium as the Mac reads it.
+    reasoning:
+      session.reasoning === "on"
+        ? "medium"
+        : RemoteAccess.THINKING.includes(session.reasoning)
+          ? session.reasoning
+          : "off",
   }
 }
 

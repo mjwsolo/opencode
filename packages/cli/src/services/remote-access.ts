@@ -247,11 +247,13 @@ export function controlRoute(canonical: string, method: string, query: string) {
     return q && q.length <= 200 && !/[\u0000-\u001f\u007f]/.test(q) ? `${path}?q=${encodeURIComponent(q)}` : undefined
   }
   if (path !== "/quants") return path
-  // The one query LocalCode reads: which model family's versions to list, or a Hugging Face repo (hf:owner/repo).
+  // The one query LocalCode reads: which model family's versions to list, a Hugging Face repo (hf:owner/repo), or a
+  // community model file already in the models folder (file:<name>.gguf).
   const group = new URLSearchParams(query).get("group") ?? ""
   const ok =
     /^[A-Za-z0-9._-]{1,80}$/.test(group) ||
-    (/^hf:[A-Za-z0-9][A-Za-z0-9._-]{0,95}\/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(group) && !group.includes(".."))
+    (/^hf:[A-Za-z0-9][A-Za-z0-9._-]{0,95}\/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(group) && !group.includes("..")) ||
+    (/^file:[A-Za-z0-9][A-Za-z0-9._+-]{0,200}\.gguf$/i.test(group) && !group.includes(".."))
   return ok ? `${path}?group=${encodeURIComponent(group)}` : undefined
 }
 

@@ -601,6 +601,11 @@ describe("LocalCode model manager from the phone", () => {
     )
     expect(RemoteAccess.controlRoute("/localcode/quants", "GET", "group=hf%3A..%2Fx")).toBeUndefined()
     expect(RemoteAccess.controlRoute("/localcode/quants", "GET", "group=hf%3Aa%2Fb%2Fc")).toBeUndefined()
+    expect(RemoteAccess.controlRoute("/localcode/quants", "GET", "group=file%3AMy-Model.Q4_K_M.gguf")).toBe(
+      "/quants?group=file%3AMy-Model.Q4_K_M.gguf",
+    )
+    for (const bad of ["file%3A..%2Fx.gguf", "file%3Aa%2Fb.gguf", "file%3Anot-a-model.txt", "file%3A.hidden.gguf"])
+      expect(RemoteAccess.controlRoute("/localcode/quants", "GET", `group=${bad}`)).toBeUndefined()
     expect(RemoteAccess.controlRoute("/localcode/hf/search", "GET", "q=qwen+coder&x=1")).toBe("/hf/search?q=qwen%20coder")
     expect(RemoteAccess.controlRoute("/localcode/hf/search", "GET", "")).toBeUndefined()
     expect(RemoteAccess.controlRoute("/localcode/hf/search", "GET", `q=${"a".repeat(201)}`)).toBeUndefined()

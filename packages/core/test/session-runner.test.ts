@@ -87,6 +87,7 @@ import {
   Exit,
   Fiber,
   Layer,
+  Option,
   Queue,
   Schema,
   Scope,
@@ -242,6 +243,7 @@ const makeRunnerState = (compaction?: SessionRunnerModel.Resolved["compaction"])
     systemUnavailable: false,
     systemLoadHook: Effect.void,
     activationHook: Effect.void,
+    snapshotCapture: Effect.undefined as Effect.Effect<Snapshot.ID | undefined>,
     skillBaselines: new Map<Agent.ID, string>(),
     authorizations: new Array<Tool.Context>(),
     executions: new Array<string>(),
@@ -439,7 +441,15 @@ const layer = Layer.unwrap(
       small: () => Effect.undefined,
     })
     const replacements: LayerNode.Replacements = [
-      Snapshot.node.replace(Snapshot.noopLayer),
+      Snapshot.node.replace(
+        Layer.succeed(
+          Snapshot.Service,
+          Snapshot.Service.of({
+            ...Effect.runSync(Snapshot.Service.pipe(Effect.provide(Snapshot.noopLayer))),
+            capture: () => Effect.suspend(() => state.snapshotCapture),
+          }),
+        ),
+      ),
       LayerNodePlatform.llmClient.replace(testLLM),
       SessionRunnerModel.node.replace(models),
       InstructionBuiltIns.node.replace(systemContext),
@@ -3087,6 +3097,38 @@ describe("SessionRunnerLLM", () => {
       )
     }
   }
+
+  scenario("a slow start snapshot does not hold back the first output", function* (s) {
+    // The capture never finishes on its own: the step must not wait for it beyond the short grace period.
+    const release = yield* Deferred.make<void>()
+    s.snapshotCapture = Deferred.await(release).pipe(Effect.as(Snapshot.ID.make("start-tree")))
+    yield* s.admit("Hello")
+    const firstDelta = yield* s.bus.subscribe(SessionEvent.Text.Delta).pipe(
+      Stream.runHead,
+      Effect.forkScoped({ startImmediately: true }),
+    )
+    const started = yield* s.bus.subscribe(SessionEvent.Step.Started).pipe(
+      Stream.runHead,
+      Effect.forkScoped({ startImmediately: true }),
+    )
+    yield* s.llm.push(TestLLM.text("Hi", "text-slow-snapshot"))
+    const run = yield* s.resume.pipe(Effect.forkChild)
+    // Test time moves only here: at most a few grace periods pass before the first text arrives.
+    let waited = 0
+    while (!firstDelta.pollUnsafe() && waited < 1_000) {
+      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)))
+      yield* TestClock.adjust("50 millis")
+      waited += 50
+    }
+    // Let the capture finish (the step waits for it before ending, so Git is never stopped mid-write).
+    yield* Deferred.succeed(release, undefined)
+    expect(waited).toBeLessThan(1_000)
+    const delta = yield* Fiber.join(firstDelta)
+    expect(Option.getOrUndefined(delta)?.data).toMatchObject({ delta: "Hi" })
+    // Started without an undo point, since none existed in time.
+    expect(Option.getOrUndefined(yield* Fiber.join(started))?.data.snapshot).toBeUndefined()
+    yield* Fiber.join(run)
+  })
 
   scenario("waits for plugin activation before each step and tool call", function* (s) {
     const waits: Array<[number, number]> = []

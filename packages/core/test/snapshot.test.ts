@@ -501,6 +501,67 @@ describe("Snapshot", () => {
     ),
   )
 
+  testEffect(Layer.empty).effect("reuses a capture just made, and turns off only after captures stay slow", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) =>
+        Effect.gen(function* () {
+          const directory = path.join(tmp.path, "project")
+          yield* Effect.promise(() => fs.mkdir(directory))
+          const git = yield* Git.Service.pipe(Effect.provide(AppNodeBuilder.build(Git.node)))
+          let captures = 0
+          let delay = "3 seconds"
+          const timed = Git.Service.of({
+            ...git,
+            objects: { ...git.objects, pack: () => Effect.void },
+            tree: {
+              ...git.tree,
+              capture: () => {
+                const n = ++captures
+                return Effect.sleep(delay as `${number} seconds`).pipe(Effect.as(Git.TreeID.make(`tree-${n}`)))
+              },
+            },
+          })
+          const layer = AppNodeBuilder.build(Snapshot.node, [
+            Location.node.replace(Location.boundNode(Location.Ref.make({ directory: AbsolutePath.make(directory) }))),
+            Global.node.replace(Global.layerWith({ data: tmp.path, config: path.join(tmp.path, "config") })),
+            Git.node.replace(Layer.succeed(Git.Service, timed)),
+          ])
+          yield* Effect.gen(function* () {
+            const snapshot = yield* Snapshot.Service
+            const capture = Effect.fnUntraced(function* (options?: Snapshot.CaptureOptions) {
+              const before = captures
+              const running = yield* snapshot.capture(options).pipe(Effect.forkChild)
+              // Wait until Git is asked (repository setup is real I/O), unless the answer was reused.
+              for (let i = 0; i < 500 && captures === before && !running.pollUnsafe(); i++)
+                yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10)))
+              yield* TestClock.adjust("3 seconds")
+              return yield* Fiber.join(running)
+            })
+            // The first capture builds the shadow index; it does not count as slow.
+            expect(yield* capture()).toBe(Snapshot.ID.make("tree-1"))
+            // A step starting right after reuses it: no Git work.
+            const reused = yield* snapshot.capture({ reuseWithinMs: 1_000 })
+            expect(reused).toBe(Snapshot.ID.make("tree-1"))
+            expect(captures).toBe(1)
+            // Two slow captures, then a fast one: the streak resets, snapshots stay on.
+            yield* capture()
+            yield* capture()
+            delay = "0 seconds"
+            yield* capture()
+            delay = "3 seconds"
+            expect(yield* capture()).toBe(Snapshot.ID.make("tree-5"))
+            expect(yield* capture()).toBe(Snapshot.ID.make("tree-6"))
+            // The third slow capture in a row turns them off; later captures ask Git nothing.
+            expect(yield* capture()).toBe(Snapshot.ID.make("tree-7"))
+            expect(yield* snapshot.capture()).toBeUndefined()
+            expect(captures).toBe(7)
+          }).pipe(Effect.provide(layer))
+        }),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ),
+  )
+
   testEffect(Layer.empty).live(
     "isolates snapshot indexes by canonical Git worktree",
     () =>

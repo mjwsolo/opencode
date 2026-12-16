@@ -21,6 +21,14 @@ export class Error extends Schema.TaggedError<Error>()("Snapshot.Error", {
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
+export interface CaptureOptions {
+  /**
+   * Answer with this service's own last capture when it finished at most this many milliseconds ago, without asking
+   * Git again: a step that starts right after the previous one ended starts from the tree that step just captured.
+   */
+  readonly reuseWithinMs?: number
+}
+
 export interface CompareInput {
   readonly from: ID
   readonly to: ID
@@ -46,7 +54,7 @@ export interface Interface extends State.Transformable<Editor> {
    * tree. Returns `undefined` when snapshots are disabled, unsupported, or the
    * best-effort capture fails.
    */
-  readonly capture: () => Effect.Effect<ID | undefined>
+  readonly capture: (options?: CaptureOptions) => Effect.Effect<ID | undefined>
 
   /**
    * List project-relative paths changed between two captured trees without
@@ -74,6 +82,13 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Sn
  * longer than this, snapshots turn off for the directory instead of minutes of scanning per turn.
  */
 export const CAPTURE_BUDGET = Duration.seconds(15)
+/**
+ * localcode: a directory whose captures keep taking longer than this is too slow to snapshot on every step; after
+ * SLOW_CAPTURES_IN_A_ROW such captures in a row (the first capture, which builds the shadow index, does not count),
+ * snapshots turn off for it. One slow capture (a cold disk cache) is not enough.
+ */
+export const SLOW_CAPTURE = Duration.seconds(2)
+export const SLOW_CAPTURES_IN_A_ROW = 3
 
 /** localcode writes its runtime logs into the project; they are not the user's file changes. */
 const RUNTIME_LOG_EXCLUDE = "**/.localcode-agent/*.log"
@@ -145,6 +160,20 @@ const layer = Layer.effect(
 
     let overBudget = false
     const enabled = () => !overBudget && state.get().enabled
+    let last: { readonly id: ID; readonly at: number } | undefined
+    let measured = 0
+    let slowInARow = 0
+    const measure = Effect.fnUntraced(function* (millis: number) {
+      // The first capture builds the shadow index; only later ones say how slow every step will be.
+      if (measured++ === 0) return
+      slowInARow = millis > Duration.toMillis(SLOW_CAPTURE) ? slowInARow + 1 : 0
+      if (slowInARow < SLOW_CAPTURES_IN_A_ROW) return
+      overBudget = true
+      yield* Effect.logWarning("snapshot captures are consistently slow; undo/diff snapshots disabled for this directory", {
+        directory: location.directory,
+        lastCaptureMs: millis,
+      })
+    })
     const unavailable = (operation: Error["operation"]) =>
       new Error({ operation, message: "Snapshots are disabled for this directory" })
 
@@ -160,8 +189,13 @@ const layer = Layer.effect(
       )
     })
 
-    const capture = Effect.fn("Snapshot.capture")(function* () {
+    const capture = Effect.fn("Snapshot.capture")(function* (options?: CaptureOptions) {
       if (!enabled()) return undefined
+      const startedAt = yield* Clock.currentTimeMillis
+      if (options?.reuseWithinMs !== undefined && last && startedAt - last.at <= options.reuseWithinMs) {
+        yield* Effect.annotateCurrentSpan("opencode.snapshot.reused", true)
+        return last.id
+      }
       return yield* Effect.gen(function* () {
         const repo = yield* repository
         if (!repo) return undefined
@@ -172,7 +206,11 @@ const layer = Layer.effect(
           maximumUntrackedFileBytes: 2 * 1024 * 1024,
         })
         yield* packWhenDue(repo.snapshotRepository)
-        return ID.make(tree)
+        const id = ID.make(tree)
+        const finishedAt = yield* Clock.currentTimeMillis
+        last = { id, at: finishedAt }
+        yield* measure(finishedAt - startedAt)
+        return id
       }).pipe(
         Effect.timeoutOption(CAPTURE_BUDGET),
         Effect.flatMap((result) => {

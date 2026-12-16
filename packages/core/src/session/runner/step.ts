@@ -8,7 +8,7 @@ import {
   type ToolCall,
 } from "@opencode/ai/effect"
 import type { Agent } from "@opencode/schema/agent"
-import { Cause, Clock, Data, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect"
+import { Cause, Clock, Data, Deferred, Duration, Effect, Exit, Fiber, Option, Stream } from "effect"
 import { SessionError } from "@opencode/schema/session-error"
 import { Bus } from "../../bus.js"
 import { Permission } from "../../permission.js"
@@ -63,6 +63,11 @@ interface Input {
   readonly recoverOverflow: Effect.Effect<boolean>
 }
 
+/** A step this soon after the previous capture reuses it as its start snapshot. */
+const START_SNAPSHOT_REUSE_MS = 1_000
+/** How long the first output may wait for a start snapshot still being captured. */
+const START_SNAPSHOT_GRACE = Duration.millis(250)
+
 const TOOLS_INTERRUPTED = { type: "aborted", message: "Tool execution interrupted" } as const
 const STEP_INTERRUPTED = { type: "aborted", message: "Step interrupted" } as const
 const RESULT_MISSING = { type: "tool.result-missing", message: "Provider did not return a tool result" } as const
@@ -76,8 +81,16 @@ export const make = Effect.gen(function* () {
 
   const attempt = Effect.fn("SessionStep.attempt")(function* (input: Input) {
     // The start snapshot only has to exist before local tools run, which cannot happen before Step.Started,
-    // so it is captured while the provider request is in flight instead of delaying it.
-    const pendingStartSnapshot = yield* snapshots.capture().pipe(Effect.forkScoped)
+    // so it is captured while the provider request is in flight instead of delaying it. A step that follows the
+    // previous one at once starts from the tree that step just captured, with no Git work at all.
+    const capturing = yield* snapshots.capture({ reuseWithinMs: START_SNAPSHOT_REUSE_MS }).pipe(Effect.forkScoped)
+    // The first output waits for the capture only briefly: past that, the step starts without an undo point
+    // (Step.Started carries none) rather than holding the first token behind a slow directory scan.
+    const pendingStartSnapshot = yield* Fiber.join(capturing).pipe(
+      Effect.timeoutOption(START_SNAPSHOT_GRACE),
+      Effect.map(Option.getOrUndefined),
+      Effect.cached,
+    )
     const started = yield* Clock.currentTimeMillis
     let firstOutputAt: number | undefined
     const modelAttributes = {
@@ -95,7 +108,7 @@ export const make = Effect.gen(function* () {
       agent: input.agent,
       model: input.model.ref,
       providerMetadataKey: input.model.model.route.providerMetadataKey ?? input.model.model.provider,
-      pendingSnapshot: Fiber.join(pendingStartSnapshot),
+      pendingSnapshot: pendingStartSnapshot,
       started,
     })
     const toolRuns: Array<{
@@ -138,7 +151,7 @@ export const make = Effect.gen(function* () {
         Effect.gen(function* () {
           if (publisher.record().providerFailed) return
           // Wait here, where cancellation still works, rather than inside the uninterruptible publish.
-          if (!publisher.hasStarted()) yield* Fiber.join(pendingStartSnapshot)
+          if (!publisher.hasStarted()) yield* pendingStartSnapshot
           yield* publisher.publish(event)
           if (firstOutputAt === undefined && publisher.record().outputStarted)
             firstOutputAt = yield* Clock.currentTimeMillis
@@ -173,7 +186,7 @@ export const make = Effect.gen(function* () {
           Exit.isFailure(stream) &&
           streamInterrupted &&
           !publisher.hasStarted() &&
-          !pendingStartSnapshot.pollUnsafe()
+          !capturing.pollUnsafe()
         )
           return yield* Effect.failCause(stream.cause)
         if (publisher.hasStarted()) yield* publisher.streamed()
@@ -288,7 +301,9 @@ export const make = Effect.gen(function* () {
 
         const record = publisher.record()
         if (record.finish || record.failure) {
-          const startSnapshot = yield* Fiber.join(pendingStartSnapshot)
+          const startSnapshot = yield* pendingStartSnapshot
+          // A capture given up on above may still be running; let it finish rather than stop Git mid-write.
+          yield* Fiber.await(capturing)
           const snapshot = yield* snapshots.capture()
           const files =
             startSnapshot && snapshot

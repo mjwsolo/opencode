@@ -9,6 +9,7 @@ import { createEffect, createSignal, onCleanup, Show } from "solid-js"
 import type { ModelSelection } from "@/providers/models/selection"
 import { modelNotice, type ModelState } from "./errors"
 import { detectPhone, onPhone, reachMac } from "./phone"
+import { noteStatus } from "./loaded"
 
 export function LocalCodeModelNotice(props: { model?: ModelSelection }) {
   const dialog = useDialog()
@@ -44,6 +45,8 @@ export function LocalCodeModelNotice(props: { model?: ModelSelection }) {
           failures = 0
           setUnreachable(false)
           setSt(next)
+          // The composer follows the Mac's loaded model, switched here, on the Mac or in another window (loaded.ts).
+          noteStatus(next)
         },
         // One missed poll is a hiccup; two in a row is a Mac that cannot be reached.
         () => setUnreachable(++failures >= 2),

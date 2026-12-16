@@ -1,7 +1,7 @@
 import { createSimpleContext } from "@opencode/ui/context"
 import { base64Encode } from "@opencode/util/encode"
 import { useParams } from "@solidjs/router"
-import { batch, createEffect, createMemo, createRoot, createSignal, onCleanup, untrack } from "solid-js"
+import { batch, createEffect, createMemo, createRoot, createSignal, on, onCleanup, untrack } from "solid-js"
 import { Predicate, Schema, SchemaGetter } from "effect"
 import { useModels } from "@/providers/models/models"
 import { useSettings } from "@/settings/model"
@@ -42,6 +42,7 @@ import { normalizeAgentList } from "@/runtime/server/global-sync/utils"
 import { useServerSDK } from "@/runtime/server/client"
 import { ScopedKey, type ServerScope } from "@/runtime/server/scope"
 import { useConfiguredModel } from "./configured"
+import { catalogBehind, followLoaded, loadedModel } from "@/localcode/loaded"
 
 const ModelKeySchema = Schema.Struct({
   providerID: Schema.String,
@@ -465,12 +466,36 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       if (!configuredModel.ready()) return
 
       // Catalog availability must not replace a user's choice with a default on the next submission.
-      // LocalCode: except for a local model that is no longer loaded. LocalCode offers only the Mac's loaded model, so a
-      // remembered one (the model before a switch on the Mac) would only block sending; the loaded model is used.
+      // LocalCode: except for a local model that is not the loaded one. The Mac runs one model, so a remembered one
+      // (the model before a switch) would only show and send a stale id; the loaded model is used. The runtime keeps
+      // every alias it served listed, so being listed is not enough (localcode/loaded.ts).
       const chosen = selectChosenModel(scope(), durable(), agent.current()?.name)
-      if (chosen && (chosen.providerID !== "localcode" || validModel(chosen))) return chosen
-      return firstModel(() => agent.current()?.model, fallback)
+      const picked =
+        chosen && (chosen.providerID !== "localcode" || validModel(chosen))
+          ? chosen
+          : firstModel(() => agent.current()?.model, fallback)
+      return followLoaded(picked, loadedModel(), validModel)
     })
+
+    // When the Mac's model changes (a switch from the phone's model sheet, the Mac or another window), reload the
+    // model list until it offers the new alias; `key` then moves to it, with its own thinking variants.
+    createEffect(
+      on(loadedModel, (alias) => {
+        let tries = 0
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const tick = () => {
+          if (!catalogBehind(alias, validModel) || tries++ >= 6) return
+          const dir = directory()
+          const ref = dir ? { directory: dir } : undefined
+          data.location.model.invalidate(ref)
+          data.location.provider.invalidate(ref)
+          void Promise.all([data.location.model.sync(ref), data.location.provider.sync(ref)]).catch(() => undefined)
+          timer = setTimeout(tick, 2000)
+        }
+        untrack(tick)
+        onCleanup(() => clearTimeout(timer))
+      }),
+    )
 
     const current = createMemo(() => {
       const item = key()

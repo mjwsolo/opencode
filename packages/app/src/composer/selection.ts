@@ -20,6 +20,7 @@ import { useComposerState } from "./persistence"
 import { useConfiguredModel } from "@/providers/models/configured"
 import { useGlobal } from "@/runtime/server/runtime"
 import { composerModelLabelKey, composerModelLabels, composerProviderName } from "./model-label"
+import { followLoaded, loadedModel } from "@/localcode/loaded"
 
 export function createComposerControls(input: { model?: ModelSelection } = {}) {
   const local = useLocal()
@@ -172,9 +173,12 @@ export function createComposerModelSelection(input: {
   const key = () => {
     if (!configuredModel.ready()) return
 
-    return [prompt.model.current(), input.agent()?.model, configuredModel(), recent(), fallback()].find(
+    const picked = [prompt.model.current(), input.agent()?.model, configuredModel(), recent(), fallback()].find(
       (item): item is ModelKey => !!item && valid(item),
     )
+
+    // LocalCode runs one model: a LocalCode pick other than the loaded one is the model before a switch.
+    return followLoaded(picked, loadedModel(), valid)
   }
 
   const current = () => {

@@ -10,6 +10,7 @@ import { groupState, pickerSections, type PendingDownload } from "./picker"
 import { DownloadsList } from "./downloads"
 import type { ThinkingSetting } from "./thinking"
 import { friendlyError, httpError, UNREACHABLE } from "./errors"
+import { noteStatus } from "./loaded"
 import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 import { createEffect, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js"
 import type { ModelSelection } from "@/providers/models/selection"
@@ -114,13 +115,20 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 
 const get = <T,>(path: string) => call<T>(path)
 
+/** /status, noted as the loaded model every screen follows (loaded.ts). */
+const readStatus = () =>
+  get<Status>("/status").then((st) => {
+    noteStatus(st)
+    return st
+  })
+
 const post = <T,>(path: string, body: unknown = {}) =>
   call<T>(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
 
 let available: Promise<boolean> | undefined
 /** True when this page runs behind /remote with LocalCode's model manager reachable. Asked once per page load. */
 export function localcodeAvailable() {
-  available ??= get<Status>("/status").then(
+  available ??= readStatus().then(
     () => true,
     () => false,
   )
@@ -134,7 +142,7 @@ let pickerShown = false
  */
 export async function shouldOpenPicker() {
   if (pickerShown || !(await localcodeAvailable())) return false
-  const st = await get<Status>("/status").catch(() => undefined)
+  const st = await readStatus().catch(() => undefined)
   if (!st || st.bench_running) return false
   if (st.state !== "idle" && st.state !== "error") return false
   pickerShown = true
@@ -180,7 +188,7 @@ export function DialogLocalCode(props: {
       ? { type: props.start } : { type: "models" },
   )
   const [error, setError] = createSignal("")
-  const [status, { refetch: refreshStatus, mutate: setStatus }] = load(() => get<Status>("/status"))
+  const [status, { refetch: refreshStatus, mutate: setStatus }] = load(() => readStatus())
   const [catalog, { refetch: refreshCatalog }] = load(() =>
     get<{ groups: Group[]; ram_gb: number }>("/catalog"),
   )
@@ -227,7 +235,7 @@ export function DialogLocalCode(props: {
       !!st.downloads?.some((d) => d.running) ||
       !!waiting()
     if (!busy) return
-    void get<Status>("/status")
+    void readStatus()
       .then((next) => {
         const finished =
           (st?.download?.state === "downloading" && next.download?.state !== "downloading") ||

@@ -514,10 +514,6 @@ function wrapTables(root: HTMLDivElement) {
   })
 }
 
-const publicFaviconHost = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/
-
-const privateFaviconSuffix = /\.(?:alt|example|internal|invalid|local|localhost|onion|test|ts\.net)$/
-
 function markExternalLinkFavicons(root: HTMLDivElement) {
   root.querySelectorAll<HTMLAnchorElement>("a.external-link[href]").forEach((link) => {
     if (!link.textContent?.trim() || link.querySelector("img")) return
@@ -532,23 +528,9 @@ function markExternalLinkFavicons(root: HTMLDivElement) {
     favicon.setAttribute("aria-hidden", "true")
     const host = url.hostname.toLowerCase()
 
+    // LocalCode: the generic globe only. Fetching a site's icon (upstream asked Google for it) would tell a third
+    // party which links the chat showed, without the user clicking anything.
     if (host === "github.com") favicon.dataset.github = ""
-    else if (
-      publicFaviconHost.test(host) &&
-      !privateFaviconSuffix.test(host) &&
-      host !== "home.arpa" &&
-      !host.endsWith(".home.arpa")
-    ) {
-      const image = document.createElement("img")
-      image.src = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(url.host)}&sz=32`
-      favicon.style.setProperty("--markdown-link-favicon", `url("${image.src}")`)
-      image.alt = ""
-      image.setAttribute("data-markdown-favicon", "")
-      image.width = 14
-      image.height = 14
-      image.decoding = "async"
-      favicon.appendChild(image)
-    }
 
     link.insertBefore(favicon, link.firstChild)
   })

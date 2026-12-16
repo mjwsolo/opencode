@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, onCleanup, untrack } from "solid-js"
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
 import { writeClipboard } from "@opencode/session-ui/copy"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { Tooltip } from "@opencode/ui/tooltip"
@@ -9,7 +9,7 @@ import { showToast } from "@/shell/notifications/toast"
 import legal from "./legal.svg"
 import anomalyBrush from "./anomaly-brush.svg"
 import { AnimatedWordmark } from "./animated-wordmark"
-import { FALLBACK_OTHER_CONTRIBUTORS, loadOtherContributorCount } from "./contributors"
+import { FALLBACK_OTHER_CONTRIBUTORS } from "./contributors"
 import {
   INITIAL_ABOUT_COPY_STATE,
   selectAboutCopyView,
@@ -49,11 +49,8 @@ export function SettingsAbout(props: { active: boolean }) {
   const versionLabel = () => language.t("settings.about.version", { version: version() })
   let copyTimer: ReturnType<typeof setTimeout> | undefined
 
-  const [otherContributors] = createResource(
-    () => props.active || undefined,
-    () => loadOtherContributorCount(platform.fetch ?? fetch),
-    { initialValue: FALLBACK_OTHER_CONTRIBUTORS },
-  )
+  // LocalCode: a fixed count. Upstream asked GitHub's API for it each time this page opened.
+  const otherContributors = { latest: FALLBACK_OTHER_CONTRIBUTORS }
 
   const dispatchCopy = (event: AboutCopyEvent) =>
     untrack(() => {

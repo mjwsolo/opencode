@@ -7,12 +7,13 @@ import { useDialog } from "@opencode/ui/context/dialog"
 import { load } from "./load"
 import { countLabel, hfRowName, hfSections, type HfResult } from "./hf"
 import type { ThinkingSetting } from "./thinking"
+import { friendlyError, httpError, UNREACHABLE } from "./errors"
 import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
-import { createSignal, For, Match, onCleanup, Show, Switch } from "solid-js"
+import { createEffect, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js"
 import type { ModelSelection } from "@/providers/models/selection"
 
 type Status = {
-  state: "idle" | "downloading" | "loading" | "ready" | "error"
+  state: "idle" | "downloading" | "loading" | "ready" | "error" | "stopped"
   current?: string | null
   model?: string
   detail?: string
@@ -88,23 +89,26 @@ type HistoryRun = {
   warnings: string[]
 }
 
-async function get<T>(path: string): Promise<T> {
-  const res = await fetch(`/localcode${path}`, { credentials: "same-origin", cache: "no-store" })
-  if (!res.ok) throw new Error(res.status === 404 ? "Not available here" : `LocalCode did not answer (${res.status})`)
-  return (await res.json()) as T
-}
-
-async function post<T>(path: string, body: unknown = {}): Promise<T> {
-  const res = await fetch(`/localcode${path}`, {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  })
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string }
-  if (!res.ok || data.error) throw new Error(data.error ?? `LocalCode did not answer (${res.status})`)
+// Every failure reads as what happened and what to do (errors.ts): a lost connection, a Mac that is restarting, or
+// the model manager's own reason.
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(`/localcode${path}`, { credentials: "same-origin", cache: "no-store", ...init })
+  } catch {
+    throw new Error(UNREACHABLE)
+  }
+  const data = (await res.json().catch(() => undefined)) as (T & { error?: string }) | undefined
+  if (!res.ok && !data?.error) throw new Error(httpError(res.status))
+  if (data === undefined) throw new Error(httpError(res.status))
+  if (!res.ok || (init?.method === "POST" && data.error)) throw new Error(friendlyError(data.error))
   return data
 }
+
+const get = <T,>(path: string) => call<T>(path)
+
+const post = <T,>(path: string, body: unknown = {}) =>
+  call<T>(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
 
 let available: Promise<boolean> | undefined
 /** True when this page runs behind /remote with LocalCode's model manager reachable. Asked once per page load. */
@@ -144,9 +148,10 @@ function statusLine(st: Status | undefined) {
   if (!st) return "Checking…"
   if (st.bench_running) return "Benchmark running, chat paused"
   if (st.state === "ready") return "Ready"
-  if (st.state === "loading") return "Loading…"
+  if (st.state === "loading") return "Loading into memory…"
   if (st.state === "downloading") return `Downloading ${progress(st.pct)}`
-  if (st.state === "error") return st.detail || "The model stopped"
+  if (st.state === "error") return "Did not load"
+  if (st.state === "stopped") return "Model server stopped"
   return "No model loaded"
 }
 
@@ -174,6 +179,22 @@ export function DialogLocalCode(props: {
   )
   const [confirm, setConfirm] = createSignal<{ text: string; action: string; run: () => Promise<unknown> }>()
   const [waiting, setWaiting] = createSignal<string>()
+  // The last version picked here, so a failed switch or download can be tried again in one tap.
+  const [lastPick, setLastPick] = createSignal<{ group: Group; q: Quant }>()
+  // When the current load started, for "Loading… 12 s" (loads take from a few seconds to a minute).
+  const [since, setSince] = createSignal<number>()
+  const [now, setNow] = createSignal(Date.now())
+  const clock = setInterval(() => setNow(Date.now()), 1000)
+  onCleanup(() => clearInterval(clock))
+  createEffect(() => {
+    const loading = status()?.state === "loading" || !!waiting()
+    if (loading && since() === undefined) setSince(Date.now())
+    if (!loading && since() !== undefined) setSince(undefined)
+  })
+  const elapsed = () => {
+    const start = since()
+    return start === undefined ? "" : ` ${Math.max(0, Math.round((now() - start) / 1000))} s`
+  }
   // Kept here, so going back from a result's sizes shows the same search.
   const [query, setQuery] = createSignal("")
 
@@ -206,7 +227,7 @@ export function DialogLocalCode(props: {
     if (!alias) return
     if (st.state === "error") {
       setWaiting(undefined)
-      setError(st.detail || "The model could not load")
+      // The status card below says why; nothing more to add here.
       return
     }
     if (st.state !== "ready" || st.current !== alias) return
@@ -228,11 +249,12 @@ export function DialogLocalCode(props: {
       await run()
       await refreshStatus()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(friendlyError(e instanceof Error ? e.message : String(e)))
     }
   }
 
   function pick(group: Group, q: Quant) {
+    setLastPick({ group, q })
     if (q.downloading) {
       setConfirm({ text: `Stop downloading ${q.label}?`, action: "Stop download", run: () => post("/cancel") })
       return
@@ -274,6 +296,7 @@ export function DialogLocalCode(props: {
           description={
             <span data-slot="localcode-status">
               {status()?.current ?? "No model"} · {waiting() ? "Switching…" : statusLine(status())}
+              {status()?.state === "loading" || waiting() ? elapsed() : ""}
             </span>
           }
         />
@@ -328,6 +351,57 @@ export function DialogLocalCode(props: {
             <span data-slot="localcode-error" class="text-v2-text-feedback-danger-base">
               {error()}
             </span>
+          </Show>
+
+          <Show when={status.error && !status()}>
+            <span data-slot="localcode-error" class="text-v2-text-feedback-danger-base">
+              {status.error}
+            </span>
+          </Show>
+
+          {/* A switch or a download that failed: why, in plain words, and one tap to try again. */}
+          <Show when={!waiting() && status()?.state === "error" && status()}>
+            {(st) => (
+              <div
+                data-slot="localcode-load-failed"
+                class="flex flex-col gap-2 rounded-[8px] border border-v2-border-border-muted px-3 py-3"
+              >
+                <span class="font-semibold text-v2-text-text-base">{st().model ?? "The model"} did not load</span>
+                <span class="text-v2-text-text-base">{friendlyError(st().detail || "It stopped while loading.")}</span>
+                <Show when={lastPick()}>
+                  {(last) => (
+                    <div class="flex justify-end">
+                      <Button variant="contrast" size="large" onClick={() => pick(last().group, last().q)}>
+                        Try again
+                      </Button>
+                    </div>
+                  )}
+                </Show>
+              </div>
+            )}
+          </Show>
+          <Show when={status()?.download?.state === "error" && status()?.download}>
+            {(dl) => (
+              <div
+                data-slot="localcode-download-failed"
+                class="flex flex-col gap-2 rounded-[8px] border border-v2-border-border-muted px-3 py-3"
+              >
+                <span class="font-semibold text-v2-text-text-base">Download of {dl().model} stopped</span>
+                <span class="text-v2-text-text-base">
+                  {friendlyError(dl().detail || "The download did not finish.")} What is already downloaded is kept; trying
+                  again resumes it.
+                </span>
+                <Show when={lastPick()}>
+                  {(last) => (
+                    <div class="flex justify-end">
+                      <Button variant="contrast" size="large" onClick={() => pick(last().group, last().q)}>
+                        Try again
+                      </Button>
+                    </div>
+                  )}
+                </Show>
+              </div>
+            )}
           </Show>
 
           <Switch>
@@ -516,7 +590,10 @@ function Versions(props: { group: Group; onPick: (q: Quant) => void; onBack: () 
   return (
     <div class="flex flex-col gap-1">
       <Show when={!quants.loading} fallback={<span class="text-v2-text-text-muted">Loading…</span>}>
-        <Show when={!quants.error && !quants()?.error} fallback={<span>{String(quants.error ?? quants()?.error)}</span>}>
+        <Show
+          when={!quants.error && !quants()?.error}
+          fallback={<span class="text-v2-text-feedback-danger-base">{friendlyError(String(quants.error ?? quants()?.error))}</span>}
+        >
           <Show when={rows(true).length}>
             {Heading("Downloaded")}
             <For each={rows(true)}>{Row}</For>

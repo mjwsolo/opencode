@@ -605,11 +605,13 @@ describe("LocalCode model manager from the phone", () => {
     expect(RemoteAccess.controlRoute("/localcode/hf/search", "GET", "")).toBeUndefined()
     expect(RemoteAccess.controlRoute("/localcode/hf/search", "GET", `q=${"a".repeat(201)}`)).toBeUndefined()
     expect(RemoteAccess.controlRoute("/localcode/hf/search", "POST", "q=x")).toBeUndefined()
-    // Computer use: switched on or off from the phone; installing it and its macOS permissions stay on the Mac.
+    // Computer use, as in the Mac's plugins screen: install (the supervisor asks for confirm: true), on/off, its
+    // permission guide (opens on the Mac's screen), cancel and remove. Nothing else under /plugins.
     expect(RemoteAccess.controlRoute("/localcode/plugins", "GET", "")).toBe("/plugins")
-    expect(RemoteAccess.controlRoute("/localcode/plugins/enable", "POST", "")).toBe("/plugins/enable")
-    for (const action of ["install", "remove", "permissions", "cancel"])
-      expect(RemoteAccess.controlRoute(`/localcode/plugins/${action}`, "POST", "")).toBeUndefined()
+    for (const action of ["enable", "install", "remove", "permissions", "cancel"])
+      expect(RemoteAccess.controlRoute(`/localcode/plugins/${action}`, "POST", "")).toBe(`/plugins/${action}`)
+    expect(RemoteAccess.controlRoute("/localcode/plugins/install", "GET", "")).toBeUndefined()
+    expect(RemoteAccess.controlRoute("/localcode/plugins/other", "POST", "")).toBeUndefined()
     expect(RemoteAccess.controlRoute("/localcode/select", "POST", "")).toBe("/select")
     expect(RemoteAccess.controlRoute("/localcode/vision/install", "POST", "")).toBe("/vision/install")
     expect(RemoteAccess.controlRoute("/localcode/bench/cancel", "POST", "")).toBe("/bench/cancel")

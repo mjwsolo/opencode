@@ -1,5 +1,5 @@
 import type { SessionMessageAssistantTool } from "@opencode/client/promise"
-import { ToolImages } from "./tool-images"
+import { ToolImages } from "../../tools/tool-images"
 import { AnimatedNumber } from "@opencode/ui/animated-number"
 import { Badge } from "@opencode/ui/badge"
 import { type UiI18n, useI18n } from "@opencode/ui/context/i18n"

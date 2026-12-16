@@ -58,13 +58,16 @@ import {
   currentToolError,
   currentToolGroupedRead,
   currentToolInput,
+  currentToolImages,
   currentToolMetadata,
   currentToolOutput,
   executeToolCallArgs,
   executeToolCalls,
   executeToolSubtitle,
   readImagePath,
+  TOOL_IMAGE_LIMIT,
   type ExecuteToolCall,
+  type ToolImage,
 } from "../message/current-tool-state"
 import { AssistantReasoningContent } from "../message/message-content"
 import { createCopyFeedback } from "../components/copy"
@@ -84,6 +87,7 @@ import {
   type SubagentRunState,
 } from "./run-machine"
 import { LinkedText } from "../components/linked-text"
+import { ToolImages } from "./tool-images"
 
 export function ShellSubmessage(props: { text: string; animate?: boolean }) {
   let widthRef: HTMLSpanElement | undefined
@@ -437,6 +441,11 @@ export function CurrentContextToolGroup(props: {
 }) {
   const i18n = useI18n()
   const tools = createMemo(() => props.parts.filter((part) => part.type === "tool"))
+  const closedImages = createMemo(() =>
+    tools()
+      .flatMap((tool) => currentToolImages(tool))
+      .slice(-TOOL_IMAGE_LIMIT),
+  )
 
   const pending = createMemo(
     () => props.busy || tools().some((tool) => tool.state.status === "streaming" || tool.state.status === "running"),
@@ -749,6 +758,7 @@ export function CurrentContextToolGroup(props: {
                                         input={currentToolInput(tool())}
                                         metadata={currentToolMetadata(tool())}
                                         output={currentToolOutput(tool())}
+                                        images={currentToolImages(tool())}
                                         error={currentToolError(tool())}
                                         status={tool().state.status}
                                         defaultOpen={props.toolDefaultOpen?.(tool()) ?? false}
@@ -856,6 +866,10 @@ export function CurrentContextToolGroup(props: {
           </Index>
         </div>
       </BasicTool>
+      {/* Screenshots stay visible while the group is closed: they are what the user asked to see. */}
+      <Show when={!props.open && closedImages().length ? closedImages() : undefined}>
+        {(images) => <ToolImages images={images()} onLoad={props.onSizeChange} />}
+      </Show>
     </div>
   )
 }
@@ -1186,7 +1200,7 @@ export interface ToolProps {
   forceOpen?: boolean
   locked?: boolean
   /** Images the call returned (a screenshot, say), shown as thumbnails under the call. */
-  images?: readonly { readonly uri: string; readonly mime: string }[]
+  images?: readonly ToolImage[]
 }
 
 type ToolComponent = Component<ToolProps>
@@ -1459,6 +1473,9 @@ export function ToolDisplay(
             <Dynamic component={render()} {...props} />
           </Match>
         </Switch>
+        <Show when={props.images?.length ? props.images : undefined}>
+          {(images) => <ToolImages images={images()} onLoad={props.onContentRendered} />}
+        </Show>
       </div>
     </Show>
   )

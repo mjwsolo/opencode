@@ -59,6 +59,12 @@ export type SessionHrefFn = (sessionID: string) => string
 export type ReadMediaUrlFn = (uri: string, mime: string, signal?: AbortSignal) => Promise<string | undefined>
 
 export type PeekMediaUrlFn = (uri: string, mime: string) => string | undefined
+/** Reads back the `data:` URI of a tool result file whose bytes the client's store dropped, such as a screenshot. */
+export type ReadToolFileFn = (input: {
+  sessionID: string
+  callID: string
+  index: number
+}) => Promise<string | undefined>
 
 export const {
   use: useData,
@@ -79,6 +85,7 @@ export const {
     turnDiff?: TurnDiffSource
     readMedia?: ReadMediaUrlFn
     peekMedia?: PeekMediaUrlFn
+    readToolFile?: ReadToolFileFn
     onNavigateToSession?: NavigateToSessionFn
     onSessionHref?: SessionHrefFn
     /** Whether `experimental.background_compaction` is on for this location; automatic compactions then show quietly. */
@@ -112,6 +119,7 @@ export const {
       },
       readMedia: props.readMedia,
       peekMedia: props.peekMedia,
+      readToolFile: props.readToolFile,
     }
   },
 })

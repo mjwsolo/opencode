@@ -17,7 +17,7 @@ import { ErrorCard } from "./error-card"
 import { GlobTool, GrepTool, ListTool, WebFetchTool, WebSearchTool } from "./explore"
 import { PatchTool } from "./patch"
 import { ShellTool } from "./shell"
-import { ToolImages } from "./tool-images"
+import { ToolImages } from "../../tools/tool-images"
 
 /** The tools the New timeline draws its own way. Every other tool draws as it does in the current timeline. */
 const tools = new Map<string, Component<ToolProps>>([

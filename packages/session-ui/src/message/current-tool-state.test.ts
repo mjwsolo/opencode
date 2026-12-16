@@ -7,6 +7,7 @@ import {
   currentToolMetadata,
   currentToolOutput,
   TOOL_IMAGE_LIMIT,
+  toolImageOmitted,
 } from "./current-tool-state"
 
 const time = { created: 1 }
@@ -114,8 +115,8 @@ describe("current tool state", () => {
     } satisfies SessionMessageAssistantTool
 
     expect(currentToolImages(tool)).toEqual([
-      { uri: "data:image/jpeg;base64,AAAA", mime: "image/jpeg" },
-      { uri: "media:" + "a".repeat(64), mime: "image/png" },
+      { uri: "data:image/jpeg;base64,AAAA", mime: "image/jpeg", callID: "tool_screenshot", index: 1 },
+      { uri: "media:" + "a".repeat(64), mime: "image/png", callID: "tool_screenshot", index: 2 },
     ])
     expect(currentToolOutput(tool)).toBe("window state")
   })
@@ -151,5 +152,28 @@ describe("current tool state", () => {
     const images = currentToolImages(many)
     expect(images).toHaveLength(TOOL_IMAGE_LIMIT)
     expect(images.at(-1)?.uri).toBe(`data:image/png;base64,${TOOL_IMAGE_LIMIT + 1}`)
+  })
+
+  test("keeps an image whose bytes the store dropped, to be read back by call and position", () => {
+    const tool = {
+      type: "tool",
+      id: "call_desktop",
+      name: "computer_get_desktop_state",
+      state: {
+        status: "completed",
+        input: {},
+        content: [
+          { type: "file", uri: "data:image/jpeg;base64,", mime: "image/jpeg" },
+          { type: "text", text: "desktop screenshot 1366x887 px" },
+        ],
+      },
+      time,
+    } satisfies SessionMessageAssistantTool
+
+    const images = currentToolImages(tool)
+    expect(images).toEqual([{ uri: "data:image/jpeg;base64,", mime: "image/jpeg", callID: "call_desktop", index: 0 }])
+    expect(images.map(toolImageOmitted)).toEqual([true])
+    expect(toolImageOmitted({ uri: "data:image/jpeg;base64,AAAA" })).toBe(false)
+    expect(toolImageOmitted({ uri: "media:" + "a".repeat(64) })).toBe(false)
   })
 })

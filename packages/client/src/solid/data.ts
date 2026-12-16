@@ -91,6 +91,8 @@ export type CreateDataInput = {
 }
 
 const messagePageLimit = 20
+// Tool files read back for display (`toolFile`) that stay cached: a screen of screenshot thumbnails.
+const TOOL_FILE_CACHE = 24
 // Trailing window for event bursts that each ask for the same refetch.
 export const settleMs = 150
 
@@ -302,6 +304,41 @@ export function createData(config: CreateDataInput) {
           })
         })
       })
+  }
+
+  // The bytes of tool files `omitFiles` dropped, read back one file at a time for a client that shows a few of them,
+  // such as a screenshot thumbnail. Files of the same message share one read; the latest few stay cached.
+  const toolFileReads = new Map<string, Promise<SessionMessageInfo>>()
+  const toolFileCache = new Map<string, string>()
+  function readToolFile(sessionID: string, callID: string, index: number): Promise<string | undefined> {
+    const key = `${sessionID}/${callID}/${index}`
+    const cached = toolFileCache.get(key)
+    if (cached !== undefined) {
+      toolFileCache.delete(key)
+      toolFileCache.set(key, cached)
+      return Promise.resolve(cached)
+    }
+    const owner = store.session.message[sessionID]?.findLast(
+      (item) => item.type === "assistant" && item.content.some((part) => part.type === "tool" && part.id === callID),
+    )
+    if (!owner) return Promise.resolve(undefined)
+    const readKey = `${sessionID}/${owner.id}`
+    const read =
+      toolFileReads.get(readKey) ??
+      api()
+        .session.message.get({ sessionID, messageID: owner.id })
+        .finally(() => toolFileReads.delete(readKey))
+    toolFileReads.set(readKey, read)
+    return read.then((item) => {
+      if (item.type !== "assistant") return undefined
+      const tool = item.content.findLast((part) => part.type === "tool" && part.id === callID)
+      if (tool?.type !== "tool" || !("content" in tool.state)) return undefined
+      const file = tool.state.content?.[index]
+      if (file?.type !== "file" || !file.uri.startsWith("data:") || isDroppedFile(file)) return undefined
+      toolFileCache.set(key, file.uri)
+      while (toolFileCache.size > TOOL_FILE_CACHE) toolFileCache.delete(toolFileCache.keys().next().value!)
+      return file.uri
+    })
   }
 
   function refreshFailed(error: unknown) {
@@ -1859,6 +1896,13 @@ export function createData(config: CreateDataInput) {
           const messages = store.session.message[sessionID]
           const position = messageIndex.get(sessionID)?.get(messageID)
           return position === undefined ? undefined : messages?.[position]
+        },
+        /**
+         * The `data:` URI of one tool file, at `index` in the call's result, read from the server when the store dropped
+         * its bytes (`omitToolFileData`). Undefined when the call or the file is gone, or the file is not inline.
+         */
+        toolFile(sessionID: string, callID: string, index: number) {
+          return readToolFile(sessionID, callID, index)
         },
         /** Re-reads every loaded message whose tool file data was dropped, for a client that starts showing tool files. */
         restoreFiles() {

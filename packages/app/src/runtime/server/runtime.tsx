@@ -220,7 +220,8 @@ function createServerController(
     },
     connection: sdk.connection,
     directory: "",
-    // The timeline shows tool output as text only, so screenshots in tool results never need their bytes here.
+    // A session full of screenshots would keep their bytes alive here. The timeline reads back the few images it shows
+    // (`session.message.toolFile`) as their thumbnails come into view.
     omitToolFileData: true,
     onError(error) {
       showToast({

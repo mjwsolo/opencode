@@ -37,7 +37,17 @@ const TOOL_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image
 /** At most this many images show under one call, the latest ones. */
 export const TOOL_IMAGE_LIMIT = 4
 
-export type ToolImage = { readonly uri: string; readonly mime: string }
+/**
+ * One image a call returned. `uri` is a `data:` URI, a `media:` ref, or, when the client's store dropped the bytes to
+ * save memory, the bare `data:<mime>;base64,` header ({@link toolImageOmitted}); the image at `index` in the call's
+ * result is then read back by `callID`.
+ */
+export type ToolImage = { readonly uri: string; readonly mime: string; readonly callID: string; readonly index: number }
+
+/** Whether a tool image's bytes were dropped from the store and must be read back from the server. */
+export function toolImageOmitted(image: Pick<ToolImage, "uri">) {
+  return image.uri.startsWith("data:") && image.uri.endsWith(";base64,")
+}
 
 /**
  * The images a finished call returned, such as a computer-use screenshot, as `data:` URIs or `media:` refs. Only
@@ -48,13 +58,13 @@ export function currentToolImages(tool: SessionMessageAssistantTool): ToolImage[
   if (!tool.state.content) return []
 
   return tool.state.content
-    .flatMap((item) => {
+    .flatMap((item, index) => {
       if (item.type !== "file") return []
       const mime = item.mime.split(";", 1)[0]!.trim().toLowerCase()
       if (!TOOL_IMAGE_MIMES.has(mime)) return []
       if (!item.uri.startsWith("data:image/") && !item.uri.startsWith("media:")) return []
 
-      return [{ uri: item.uri, mime }]
+      return [{ uri: item.uri, mime, callID: tool.id, index }]
     })
     .slice(-TOOL_IMAGE_LIMIT)
 }

@@ -941,7 +941,9 @@ export function make(input: {
       if (!same) await bind(found)
       // Keep the Mac from idle-sleeping while a phone may be driving it; ends with sharing or this process.
       if (!keepAwake && process.platform === "darwin")
-        keepAwake = spawn("/usr/bin/caffeinate", ["-i", "-w", String(process.pid)], { stdio: "ignore" })
+        // -d too: computer use cannot capture a sleeping display ("cannot capture the screen"), and a Mac that
+        // serves a phone is one nobody is sitting at, so its display would otherwise turn off within minutes.
+        keepAwake = spawn("/usr/bin/caffeinate", ["-d", "-i", "-w", String(process.pid)], { stdio: "ignore" })
       return state()
     },
     pair: () => {

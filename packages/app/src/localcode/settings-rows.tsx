@@ -12,7 +12,7 @@ import { pluginView, type Plugin } from "./plugins-state"
 
 // Computer use, as in the Mac's plugins screen: install (asks first, with its size), on or off, and what macOS
 // still needs, in plain words. The permission guide opens on the Mac's screen: the switches can only be flipped there.
-function ComputerUse(props: { onError: (text: string) => void }) {
+export function ComputerUse(props: { onError: (text: string) => void }) {
   const [plugin, setPlugin] = createSignal<Plugin>()
   const [confirming, setConfirming] = createSignal(false)
   const [sending, setSending] = createSignal(false)

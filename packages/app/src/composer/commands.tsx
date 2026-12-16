@@ -191,6 +191,15 @@ export const useComposerCommands = (input: { model?: ModelSelection } = {}) => {
       onSelect: () => void import("@/localcode/skills").then(({ DialogSkills }) => dialog.show(() => <DialogSkills />)),
     }),
     modelCommand({
+      id: "localcode.plugins",
+      title: "Plugins",
+      description: "Computer use: install, switch on or off, permissions",
+      slash: "plugins",
+      disabled: !localcode(),
+      onSelect: () =>
+        void import("@/localcode/plugins-dialog").then(({ DialogPlugins }) => dialog.show(() => <DialogPlugins />)),
+    }),
+    modelCommand({
       id: "localcode.bench",
       title: "Benchmark",
       description: "Measure the loaded model's speed",

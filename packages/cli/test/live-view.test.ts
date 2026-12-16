@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { chmodSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { LiveView } from "../src/services/live-view"
@@ -66,6 +66,25 @@ describe("Live view frames", () => {
     const frame = await LiveView.capture({ runDir, driver })
     if ("error" in frame) throw new Error(frame.error)
     expect(frame.jpeg.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]))
+    expect(readdirSync(runDir).filter((name) => name.startsWith("live-"))).toEqual([])
+  })
+
+  test("a driver that writes the JPEG itself is asked once per frame, with no PNG and no sips", async () => {
+    const runDir = mkdtempSync(path.join(os.tmpdir(), "live-view-test-"))
+    const calls = path.join(runDir, "calls")
+    // A stand-in that writes a JPEG when asked for one, and records what it was asked.
+    const driver = path.join(runDir, "jpeg-driver")
+    writeFileSync(
+      driver,
+      `#!/bin/sh\nprintf '%s\\n' "$3" >> "${calls}"\nout=$(printf '%s' "$3" | sed -E 's/.*"screenshot_out_file":"([^"]+)".*/\\1/')\ncase "$3" in *'"screenshot_format":"jpeg"'*) /usr/bin/sips -s format jpeg /System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericDocumentIcon.icns --out "$out" >/dev/null 2>&1;; esac\n`,
+    )
+    chmodSync(driver, 0o755)
+    const frame = await LiveView.capture({ runDir, driver })
+    if ("error" in frame) throw new Error(frame.error)
+    expect(frame.jpeg.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]))
+    const asked = readFileSync(calls, "utf8").trim().split("\n")
+    expect(asked).toHaveLength(1)
+    expect(JSON.parse(asked[0]!)).toMatchObject({ screenshot_format: "jpeg", include_accessibility_tree: false })
     expect(readdirSync(runDir).filter((name) => name.startsWith("live-"))).toEqual([])
   })
 })

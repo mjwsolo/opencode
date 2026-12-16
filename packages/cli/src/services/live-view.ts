@@ -1,7 +1,8 @@
 export * as LiveView from "./live-view"
 
 import { execFile } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync } from "node:fs"
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
 import path from "node:path"
 
 // Live view: the phone watches the Mac's screen, read-only. Frames come from Computer use's driver (Cua Driver),
@@ -53,14 +54,50 @@ const run = (file: string, args: string[], env?: NodeJS.ProcessEnv) =>
     ),
   )
 
-/** One frame of the whole main display, through the driver, as a JPEG. */
+const isJpeg = (bytes: Buffer) => bytes.length > 2 && bytes[0] === 0xff && bytes[1] === 0xd8
+
+// Drivers that write the JPEG themselves, by path. A driver that refused the options is asked the old way from then on.
+const legacyDrivers = new Set<string>()
+
+/**
+ * One frame of the whole main display, through the driver, as a JPEG. The driver writes the JPEG itself and skips the
+ * accessibility walk (one process per frame, no PNG round trip through sips); an older driver that does not know those
+ * options gets the old request: a PNG, converted with sips. All file work is asynchronous: this runs in the process that
+ * also renders the TUI and proxies the phone's event stream.
+ */
 export async function capture(input: { readonly runDir: string; readonly driver?: string }): Promise<Frame> {
   const driver = input.driver ?? DRIVER
   if (!existsSync(driver)) return { error: NOT_INSTALLED }
-  mkdirSync(input.runDir, { recursive: true, mode: 0o700 })
+  await mkdir(input.runDir, { recursive: true, mode: 0o700 })
   // A folder only this user can open, so the frame is private from the moment the driver writes it.
-  const dir = mkdtempSync(path.join(input.runDir, "live-"))
+  const dir = await mkdtemp(path.join(input.runDir, "live-"))
   try {
+    if (!legacyDrivers.has(driver)) {
+      const jpeg = path.join(dir, "frame.jpg")
+      const shot = await run(
+        driver,
+        [
+          "call",
+          "get_desktop_state",
+          JSON.stringify({
+            max_image_dimension: MAX_DIMENSION,
+            screenshot_out_file: jpeg,
+            screenshot_format: "jpeg",
+            screenshot_quality: JPEG_QUALITY,
+            include_accessibility_tree: false,
+            // Its own session label, so the agent's screenshots keep their own coordinate mapping.
+            session: "localcode-live-view",
+          }),
+        ],
+        driverEnv(process.env),
+      )
+      const bytes = shot.ok ? await readFile(jpeg).catch(() => undefined) : undefined
+      if (bytes && isJpeg(bytes)) return { jpeg: bytes }
+      const reason = captureError(shot.output)
+      // Not running, or no permission: the same with any options, so say so rather than retry.
+      if (reason !== FAILED) return { error: reason }
+      legacyDrivers.add(driver)
+    }
     const png = path.join(dir, "frame.png")
     const jpeg = path.join(dir, "frame.jpg")
     const shot = await run(
@@ -68,7 +105,6 @@ export async function capture(input: { readonly runDir: string; readonly driver?
       [
         "call",
         "get_desktop_state",
-        // Its own session label, so the agent's screenshots keep their own coordinate mapping.
         JSON.stringify({ max_image_dimension: MAX_DIMENSION, screenshot_out_file: png, session: "localcode-live-view" }),
       ],
       driverEnv(process.env),
@@ -85,10 +121,10 @@ export async function capture(input: { readonly runDir: string; readonly driver?
       "--out",
       jpeg,
     ])
-    if (!convert.ok || !existsSync(jpeg)) return { error: FAILED }
-    return { jpeg: readFileSync(jpeg) }
+    const bytes = convert.ok ? await readFile(jpeg).catch(() => undefined) : undefined
+    return bytes ? { jpeg: bytes } : { error: FAILED }
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true }).catch(() => {})
   }
 }
 

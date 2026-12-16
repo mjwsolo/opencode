@@ -14,6 +14,8 @@ test.each([
   { text: "/btwx nope", result: undefined },
   { text: "/custom nope", result: undefined },
   { text: "/model opus", result: undefined },
+  { text: "/model", result: { id: "model.choose", input: "" } },
+  { text: "/model ", result: { id: "model.choose", input: "" } },
   { text: "ask /btw later", result: undefined },
 ])("parses $text as a client argument command", (row) => {
   expect(parseClientSlashCommand(options, row.text)).toEqual(row.result)

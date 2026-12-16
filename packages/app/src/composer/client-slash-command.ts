@@ -17,7 +17,11 @@ export function parseClientSlashCommand(options: readonly ClientSlashCommand[], 
   const command = parseSlashCommand(text)
 
   if (!command) return
-  const option = options.find((item) => item.type === "builtin" && item.arguments && item.trigger === command.name)
+  // A command without arguments typed whole (its menu closed) runs too, instead of going to the model as a message.
+  const option = options.find(
+    (item) =>
+      item.type === "builtin" && item.trigger === command.name && (item.arguments || command.input === ""),
+  )
 
   if (!option) return
 

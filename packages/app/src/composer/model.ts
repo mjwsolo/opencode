@@ -1,5 +1,5 @@
 import { ImagePreview } from "@opencode/ui/image-preview"
-import { HIDDEN_SERVER_COMMANDS, PHONE_MENU } from "@/localcode/menu"
+import { HIDDEN_SERVER_COMMANDS, macOnlyNotice, PHONE_MENU } from "@/localcode/menu"
 import { useDialog } from "@opencode/ui/context/dialog"
 import type { ReferenceInfo } from "@opencode/client/promise"
 import type { Links, MountedSession } from "@opencode/plugin/gui"
@@ -35,7 +35,7 @@ import { createComposerHistory } from "./history/store"
 import { createComposerSubmit } from "./submit"
 import { composerSubmitView } from "./machine"
 import { useAttachmentDestination } from "./attachments/destination"
-import { parseClientSlashCommand } from "./client-slash-command"
+import { parseClientSlashCommand, parseSlashCommand } from "./client-slash-command"
 
 export type ComposerModel = ComposerEditorModel & {
   readonly model: ComposerControls["model"]
@@ -338,7 +338,19 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
     clientCommand: (text) => {
       const selected = parseClientSlashCommand(slashCommands(), text)
 
-      if (!selected) return
+      if (!selected) {
+        // A Mac command the phone cannot run, or one not available right now, says so instead of becoming a message.
+        const typed = parseSlashCommand(text)
+
+        if (!typed || slashCommands().some((item) => item.trigger === typed.name)) return
+        const notice =
+          macOnlyNotice(typed.name) ??
+          (PHONE_MENU.has(typed.name) && !typed.input ? `/${typed.name} is not available here right now.` : undefined)
+
+        if (!notice) return
+
+        return () => void showToast({ title: notice })
+      }
 
       // A command declines only keys, so a slash command's `false` means nothing more.
       return async () => {

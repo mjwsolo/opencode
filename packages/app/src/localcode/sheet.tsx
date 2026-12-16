@@ -267,15 +267,22 @@ export function DialogLocalCode(props: {
       setConfirm({
         text: `Download ${group.display_name} ${q.label} (${gb(q.size_gb)}${group.vision && group.vision !== "none" ? ", including image support" : ""}) from Hugging Face to your Mac? It downloads in the background; switch to it when it is done.`,
         action: `Download ${gb(q.size_gb)}`,
-        run: () => post("/select", { group: group.key, filename: q.filename }),
+        run: () => post("/select", { group: group.key, filename: q.filename, vision: true }),
       })
       return
     }
+    // A model already on this Mac whose image file is missing gets it with the switch, as on the Mac.
+    const images = group.vision === "download" && (group.vision_size_gb ?? 0) > 0
     setConfirm({
-      text: `Switch to ${group.display_name} ${q.label}? The model reloads on your Mac; a reply in progress stops.`,
-      action: "Switch",
+      text: `Switch to ${group.display_name} ${q.label}?${images ? ` Also downloads image support (${gb(group.vision_size_gb)}).` : ""} The model reloads on your Mac; a reply in progress stops.`,
+      action: images ? `Switch and download ${gb(group.vision_size_gb)}` : "Switch",
       run: async () => {
-        const res = await post<{ already_loaded?: boolean }>("/select", { group: group.key, filename: q.filename })
+        const res = await post<{ already_loaded?: boolean }>("/select", {
+          group: group.key,
+          filename: q.filename,
+          force: true,
+          vision: images,
+        })
         if (res.already_loaded) props.model?.set({ providerID: "localcode", modelID: q.alias }, { recent: true })
         else setWaiting(q.alias)
       },

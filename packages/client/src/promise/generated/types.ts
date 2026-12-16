@@ -3582,6 +3582,15 @@ export type SessionMessageGetInput = { readonly sessionID: string; readonly mess
 
 export type SessionMessageGetOutput = { data: SessionMessageInfo }["data"]
 
+export type SessionMessageToolFileInput = {
+  readonly sessionID: string
+  readonly messageID: string
+  readonly callID: string
+  readonly index: string
+}
+
+export type SessionMessageToolFileOutput = { data: { uri: string; mime: string } }["data"]
+
 export type SessionFormListInput = { readonly sessionID: string }
 
 export type SessionFormListOutput = { data: Array<FormInfo> }["data"]

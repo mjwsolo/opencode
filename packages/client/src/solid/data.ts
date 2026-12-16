@@ -307,8 +307,11 @@ export function createData(config: CreateDataInput) {
   }
 
   // The bytes of tool files `omitFiles` dropped, read back one file at a time for a client that shows a few of them,
-  // such as a screenshot thumbnail. Files of the same message share one read; the latest few stay cached.
-  const toolFileReads = new Map<string, Promise<SessionMessageInfo>>()
+  // such as a screenshot thumbnail: only that file travels (`session.message.toolFile`), not its whole message with
+  // every other screenshot in it. Reads of the same file share one request; the latest few stay cached. A server
+  // without that route answers with the whole message, as before.
+  const toolFileReads = new Map<string, Promise<string | undefined>>()
+  const wholeMessageReads = new Map<string, Promise<SessionMessageInfo>>()
   const toolFileCache = new Map<string, string>()
   function readToolFile(sessionID: string, callID: string, index: number): Promise<string | undefined> {
     const key = `${sessionID}/${callID}/${index}`
@@ -318,25 +321,43 @@ export function createData(config: CreateDataInput) {
       toolFileCache.set(key, cached)
       return Promise.resolve(cached)
     }
+    const pending = toolFileReads.get(key)
+    if (pending) return pending
     const owner = store.session.message[sessionID]?.findLast(
       (item) => item.type === "assistant" && item.content.some((part) => part.type === "tool" && part.id === callID),
     )
     if (!owner) return Promise.resolve(undefined)
-    const readKey = `${sessionID}/${owner.id}`
+    const read = api()
+      .session.message.toolFile({ sessionID, messageID: owner.id, callID, index: String(index) })
+      .then(
+        (file) => (typeof file?.uri === "string" && file.uri.startsWith("data:") ? file.uri : undefined),
+        () => fileFromWholeMessage(sessionID, owner.id, callID, index),
+      )
+      .then((uri) => {
+        if (uri === undefined || uri.endsWith(";base64,")) return undefined
+        toolFileCache.set(key, uri)
+        while (toolFileCache.size > TOOL_FILE_CACHE) toolFileCache.delete(toolFileCache.keys().next().value!)
+        return uri
+      })
+      .finally(() => toolFileReads.delete(key))
+    toolFileReads.set(key, read)
+    return read
+  }
+
+  function fileFromWholeMessage(sessionID: string, messageID: string, callID: string, index: number) {
+    const readKey = `${sessionID}/${messageID}`
     const read =
-      toolFileReads.get(readKey) ??
+      wholeMessageReads.get(readKey) ??
       api()
-        .session.message.get({ sessionID, messageID: owner.id })
-        .finally(() => toolFileReads.delete(readKey))
-    toolFileReads.set(readKey, read)
+        .session.message.get({ sessionID, messageID })
+        .finally(() => wholeMessageReads.delete(readKey))
+    wholeMessageReads.set(readKey, read)
     return read.then((item) => {
       if (item.type !== "assistant") return undefined
       const tool = item.content.findLast((part) => part.type === "tool" && part.id === callID)
       if (tool?.type !== "tool" || !("content" in tool.state)) return undefined
       const file = tool.state.content?.[index]
       if (file?.type !== "file" || !file.uri.startsWith("data:") || isDroppedFile(file)) return undefined
-      toolFileCache.set(key, file.uri)
-      while (toolFileCache.size > TOOL_FILE_CACHE) toolFileCache.delete(toolFileCache.keys().next().value!)
       return file.uri
     })
   }

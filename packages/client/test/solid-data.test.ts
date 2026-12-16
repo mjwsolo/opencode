@@ -330,7 +330,7 @@ test("omits inline tool-result file payloads from read and live tool results whe
   }
 })
 
-test("reads back a dropped tool file for display, one read per message, cached after", async () => {
+test("reads back a dropped tool file for display, that file alone, cached after", async () => {
   const screenshot = `data:image/jpeg;base64,${"B".repeat(4096)}`
   const assistant = {
     id: "msg_assistant",
@@ -359,6 +359,88 @@ test("reads back a dropped tool file for display, one read per message, cached a
     fetch: async (input, init) => {
       const url = new URL((input instanceof Request ? input : new Request(input, init)).url)
       if (url.pathname.endsWith("/message")) return Response.json({ data: [assistant], cursor: {} })
+      reads.push(url.pathname)
+      const tool = /\/tool\/([^/]+)\/file\/(\d+)$/.exec(url.pathname)
+      if (!tool) return Response.json({ data: assistant })
+      const call = assistant.content.find((part) => part.id === tool[1])
+      const file = call?.state.content[Number(tool[2])]
+      if (file?.type !== "file") return Response.json({ _tag: "MessageNotFoundError", message: "no file" }, { status: 404 })
+      return Response.json({ data: { uri: file.uri, mime: file.mime } })
+    },
+  })
+  const setup = createRoot((dispose) => ({
+    data: createData({
+      api: () => api,
+      directory: "/project",
+      omitToolFileData: true,
+      event: { on: () => () => {}, listen: () => () => {} },
+    }),
+    dispose,
+  }))
+  try {
+    await setup.data.session.message.sync("ses_refresh")
+    const stored = setup.data.session.message.get("ses_refresh", "msg_assistant")
+    expect(stored?.type === "assistant" && stored.content[0]).toMatchObject({
+      state: { content: [{ type: "file", uri: "data:image/jpeg;base64," }, { type: "text" }] },
+    })
+
+    const files = await Promise.all([
+      setup.data.session.message.toolFile("ses_refresh", "call_one", 0),
+      setup.data.session.message.toolFile("ses_refresh", "call_two", 0),
+    ])
+    expect(files).toEqual([screenshot, screenshot])
+    // One small read per file; the message with every screenshot in it is never downloaded.
+    expect(reads).toEqual([
+      "/api/session/ses_refresh/message/msg_assistant/tool/call_one/file/0",
+      "/api/session/ses_refresh/message/msg_assistant/tool/call_two/file/0",
+    ])
+
+    expect(await setup.data.session.message.toolFile("ses_refresh", "call_one", 0)).toBe(screenshot)
+    expect(reads).toHaveLength(2)
+    // The text item, an unknown call and an unloaded session have no file to show.
+    expect(await setup.data.session.message.toolFile("ses_refresh", "call_one", 1)).toBeUndefined()
+    expect(await setup.data.session.message.toolFile("ses_refresh", "call_missing", 0)).toBeUndefined()
+    expect(await setup.data.session.message.toolFile("ses_other", "call_one", 0)).toBeUndefined()
+    // The store still holds no bytes.
+    const after = setup.data.session.message.get("ses_refresh", "msg_assistant")
+    expect(after?.type === "assistant" && after.content[1]).toMatchObject({
+      state: { content: [{ type: "file", uri: "data:image/jpeg;base64," }, { type: "text" }] },
+    })
+  } finally {
+    setup.dispose()
+  }
+})
+
+test("a server without the tool file route: one read of the whole message per message, cached after", async () => {
+  const screenshot = `data:image/jpeg;base64,${"B".repeat(4096)}`
+  const assistant = {
+    id: "msg_assistant",
+    type: "assistant",
+    agent: "build",
+    model: { providerID: "provider", id: "model" },
+    time: { created: 1, completed: 2 },
+    content: ["call_one", "call_two"].map((id) => ({
+      type: "tool",
+      id,
+      name: "computer_get_desktop_state",
+      time: { created: 1, ran: 1, completed: 2 },
+      state: {
+        status: "completed",
+        input: {},
+        content: [
+          { type: "file", uri: screenshot, mime: "image/jpeg" },
+          { type: "text", text: "desktop screenshot 1366x887 px" },
+        ],
+      },
+    })),
+  }
+  const reads: string[] = []
+  const api = OpenCode.make({
+    baseUrl: "http://opencode.local",
+    fetch: async (input, init) => {
+      const url = new URL((input instanceof Request ? input : new Request(input, init)).url)
+      if (url.pathname.endsWith("/message")) return Response.json({ data: [assistant], cursor: {} })
+      if (url.pathname.includes("/tool/")) return new Response("Not Found", { status: 404 })
       reads.push(url.pathname)
       return Response.json({ data: assistant })
     },

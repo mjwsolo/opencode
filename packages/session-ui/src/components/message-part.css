@@ -1994,6 +1994,15 @@
     max-width: 100%;
   }
 
+  /* Until a thumbnail near the screen has been read: small, so the row barely moves when it arrives. */
+  [data-slot="tool-image-placeholder"] {
+    display: block;
+    width: 48px;
+    height: 32px;
+    border-radius: 6px;
+    background: var(--v2-background-bg-layer-02, transparent);
+  }
+
   img {
     display: block;
     max-width: 100%;

@@ -71,6 +71,8 @@ import type {
   SessionBackgroundOutput,
   SessionMessageGetInput,
   SessionMessageGetOutput,
+  SessionMessageToolFileInput,
+  SessionMessageToolFileOutput,
   SessionFormListInput,
   SessionFormListOutput,
   SessionFormCreateInput,
@@ -960,6 +962,17 @@ export function make(options: ClientOptions) {
             {
               method: "GET",
               path: `/api/session/${encodeURIComponent(input.sessionID)}/message/${encodeURIComponent(input.messageID)}`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        toolFile: (input: SessionMessageToolFileInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: SessionMessageToolFileOutput }>(
+            {
+              method: "GET",
+              path: `/api/session/${encodeURIComponent(input.sessionID)}/message/${encodeURIComponent(input.messageID)}/tool/${encodeURIComponent(input.callID)}/file/${encodeURIComponent(input.index)}`,
               successStatus: 200,
               declaredStatuses: [400, 401, 404],
               empty: false,

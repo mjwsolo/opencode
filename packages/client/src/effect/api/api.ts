@@ -354,6 +354,17 @@ export type SessionMessageGetOperation<E = never> = (
   input: SessionMessageGetInput,
 ) => Effect.Effect<SessionMessageGetOutput, E>
 
+export type SessionMessageToolFileInput = {
+  readonly sessionID: Session.ID
+  readonly messageID: SessionMessage.ID
+  readonly callID: string
+  readonly index: number
+}
+export type SessionMessageToolFileOutput = { readonly uri: string; readonly mime: string }
+export type SessionMessageToolFileOperation<E = never> = (
+  input: SessionMessageToolFileInput,
+) => Effect.Effect<SessionMessageToolFileOutput, E>
+
 export type SessionFormListInput = { readonly sessionID: string }
 export type SessionFormListOutput = ReadonlyArray<Form.Info>
 export type SessionFormListOperation<E = never> = (
@@ -440,7 +451,10 @@ export interface SessionApi<E = never> {
   readonly generate: SessionGenerateOperation<E>
   readonly interrupt: SessionInterruptOperation<E>
   readonly background: SessionBackgroundOperation<E>
-  readonly message: { readonly get: SessionMessageGetOperation<E> }
+  readonly message: {
+    readonly get: SessionMessageGetOperation<E>
+    readonly toolFile: SessionMessageToolFileOperation<E>
+  }
   readonly form: {
     readonly list: SessionFormListOperation<E>
     readonly create: SessionFormCreateOperation<E>

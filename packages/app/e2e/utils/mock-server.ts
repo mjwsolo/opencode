@@ -99,6 +99,8 @@ export interface MockServerConfig {
   onMessages?: (input: { sessionID: string; before?: string; phase: "start" | "end" }) => void
   message?: (sessionID: string, messageID: string) => SessionMessageInfo | undefined
   onMessage?: (input: { sessionID: string; messageID: string }) => void
+  /** One tool result file read on its own (`session.message.toolFile`), as thumbnails do. */
+  onToolFile?: (input: { sessionID: string; messageID: string; callID: string; index: number }) => void
   onRevertStage?: (input: { sessionID: string; messageID: string }) => void
   onSession?: (sessionID: string) => void
   events?: () => OpenCodeEvent[]
@@ -1451,6 +1453,22 @@ function mockHandlers(
             if (!message) return yield* new MockNotFound({ message: "Message not found" })
 
             return { data: message }
+          }),
+        messageToolFile: (ctx) =>
+          Effect.gen(function* () {
+            const { sessionID, messageID, callID } = ctx.params
+            const index = Number(ctx.params.index)
+            config.onToolFile?.({ sessionID, messageID, callID, index })
+            const message =
+              config.message?.(sessionID, messageID) ??
+              config.pageMessages(sessionID, Number.MAX_SAFE_INTEGER).items.find((item) => item.id === messageID)
+            const tool =
+              message?.type === "assistant"
+                ? message.content.findLast((part) => part.type === "tool" && part.id === callID)
+                : undefined
+            const file = tool?.type === "tool" && "content" in tool.state ? tool.state.content?.[index] : undefined
+            if (file?.type !== "file") return yield* new MockNotFound({ message: "Tool file not found" })
+            return { data: { uri: file.uri, mime: file.mime } }
           }),
         messageList: (ctx) => {
           const token = ctx.query.cursor

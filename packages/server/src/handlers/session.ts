@@ -640,6 +640,25 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         }),
       )
       .handle(
+        "session.message.toolFile",
+        Effect.fn(function* (ctx) {
+          yield* session.get(ctx.params.sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
+          const { sessionID, messageID, callID, index } = ctx.params
+          const message = yield* session.message({ sessionID, messageID })
+          const tool =
+            message?.type === "assistant"
+              ? message.content.findLast((part) => part.type === "tool" && part.id === callID)
+              : undefined
+          const file = tool?.type === "tool" && "content" in tool.state ? tool.state.content?.[index] : undefined
+          if (file?.type === "file" && file.uri.startsWith("data:")) return { data: { uri: file.uri, mime: file.mime } }
+          return yield* new MessageNotFoundError({
+            sessionID,
+            messageID,
+            message: `Tool file not found: ${callID}/${index}`,
+          })
+        }),
+      )
+      .handle(
         "session.form.list",
         Effect.fn(function* (ctx) {
           const form = yield* Form.Service

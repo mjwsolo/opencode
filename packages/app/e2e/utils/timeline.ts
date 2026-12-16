@@ -118,6 +118,7 @@ type TimelineServerInput = Partial<
     | "beforeMessagesResponse"
     | "onMessages"
     | "onMessage"
+    | "onToolFile"
     | "message"
     | "pageMessages"
     | "onRevertStage"

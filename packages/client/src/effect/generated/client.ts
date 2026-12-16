@@ -77,6 +77,8 @@ import type {
   SessionBackgroundOutput,
   SessionMessageGetInput,
   SessionMessageGetOutput,
+  SessionMessageToolFileInput,
+  SessionMessageToolFileOutput,
   SessionFormListInput,
   SessionFormListOutput,
   SessionFormCreateInput,
@@ -690,6 +692,21 @@ const EndpointSessionMessageGet = (raw: RawClient["server.session"]) => (input: 
     ),
   )
 
+const EndpointSessionMessageToolFile = (raw: RawClient["server.session"]) => (input: SessionMessageToolFileInput) =>
+  preserveEffect<SessionMessageToolFileOutput>()(
+    raw["session.message.toolFile"]({
+      params: {
+        sessionID: input["sessionID"],
+        messageID: input["messageID"],
+        callID: input["callID"],
+        index: input["index"],
+      },
+    }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
 const EndpointSessionFormList = (raw: RawClient["server.session"]) => (input: SessionFormListInput) =>
   preserveEffect<SessionFormListOutput>()(
     raw["session.form.list"]({ params: { sessionID: input["sessionID"] } }).pipe(
@@ -779,7 +796,7 @@ const adaptGroupSession = (raw: RawClient["server.session"]) => ({
   generate: EndpointSessionGenerate(raw),
   interrupt: EndpointSessionInterrupt(raw),
   background: EndpointSessionBackground(raw),
-  message: { get: EndpointSessionMessageGet(raw) },
+  message: { get: EndpointSessionMessageGet(raw), toolFile: EndpointSessionMessageToolFile(raw) },
   form: {
     list: EndpointSessionFormList(raw),
     create: EndpointSessionFormCreate(raw),

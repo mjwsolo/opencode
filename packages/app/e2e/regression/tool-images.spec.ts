@@ -10,10 +10,12 @@ const screenshot =
 for (const newTimeline of [false, true]) {
   test(`shows a tool's screenshot on a phone (${newTimeline ? "new" : "default"} timeline)`, async ({ page }) => {
     const reads: string[] = []
+    const fileReads: string[] = []
     await setupTimeline(page, {
       viewport: { width: 390, height: 844 },
       settings: { newTimeline },
       onMessage: (input) => reads.push(input.messageID),
+      onToolFile: (input) => fileReads.push(`${input.messageID}/${input.callID}/${input.index}`),
       sessionMessages: [
         { id: userID, type: "user", text: "Take a screenshot", time: { created: 1700000000000 } },
         {
@@ -58,7 +60,8 @@ for (const newTimeline of [false, true]) {
     await expect(
       group.locator('[data-timeline-part-id="call_screenshot"] [data-component="tool-images"] img'),
     ).toHaveAttribute("src", screenshot)
-    // Thumbnails of one message share one read.
-    expect(reads.filter((id) => id === assistantID)).toHaveLength(1)
+    // The thumbnail reads that one file, once (the open call reuses it), never the whole message.
+    expect(fileReads).toEqual([`${assistantID}/call_screenshot/0`])
+    expect(reads.filter((id) => id === assistantID)).toHaveLength(0)
   })
 }

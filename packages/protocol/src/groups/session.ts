@@ -722,6 +722,25 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
       ),
     )
     .add(
+      HttpApiEndpoint.get("session.message.toolFile", "/api/session/:sessionID/message/:messageID/tool/:callID/file/:index", {
+        params: {
+          sessionID: Session.ID,
+          messageID: SessionMessage.ID,
+          callID: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+          index: Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(1000)),
+        },
+        success: Schema.Struct({ data: Schema.Struct({ uri: Schema.String, mime: Schema.String }) }),
+        error: [SessionNotFoundError, MessageNotFoundError],
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "session.message.toolFile",
+          summary: "Get one tool result file",
+          description:
+            "Retrieve one inline file (such as a screenshot) from a tool call's result as a data: URI, without the rest of the message.",
+        }),
+      ),
+    )
+    .add(
       HttpApiEndpoint.get("session.form.list", "/api/session/:sessionID/form", {
         params: { sessionID: Schema.String },
         success: Schema.Struct({ data: Schema.Array(Form.Info) }),

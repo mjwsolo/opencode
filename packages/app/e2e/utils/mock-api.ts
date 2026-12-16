@@ -553,6 +553,13 @@ const Group = HttpApiGroup.make("mock")
     }),
   )
   .add(
+    HttpApiEndpoint.get("messageToolFile", "/api/session/:sessionID/message/:messageID/tool/:callID/file/:index", {
+      params: { ...SessionParams, messageID: Schema.String, callID: Schema.String, index: Schema.String },
+      success: Json,
+      error: MockNotFound.pipe(HttpApiSchema.status(404)),
+    }),
+  )
+  .add(
     HttpApiEndpoint.get("messageList", "/api/session/:sessionID/message", {
       params: SessionParams,
       query: Query,

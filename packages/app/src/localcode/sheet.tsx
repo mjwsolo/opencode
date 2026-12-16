@@ -5,6 +5,7 @@
 import { Button } from "@opencode/ui/button"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { load } from "./load"
+import { countLabel, hfRowName, hfSections, type HfResult } from "./hf"
 import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 import { createSignal, For, Match, onCleanup, Show, Switch } from "solid-js"
 import type { ModelSelection } from "@/providers/models/selection"
@@ -40,6 +41,9 @@ type Group = {
   vision?: "none" | "ready" | "download" | "included"
   vision_size_gb?: number
   recommended: boolean
+  hf_repo?: string
+  /** A Hugging Face repo outside LocalCode's list: it runs, but is not verified. */
+  community?: boolean
 }
 type Quant = {
   filename: string
@@ -55,6 +59,8 @@ type Quant = {
   loaded?: boolean
   downloading?: boolean
   pct?: number | null
+  /** Why this file cannot run here (a community repo's only file, for example). */
+  unsupported?: string
 }
 type BenchSize = { ttft_s: number | null; prefill_tps: number | null; gen_tps: number | null }
 type BenchStatus = {
@@ -143,7 +149,11 @@ function statusLine(st: Status | undefined) {
   return "No model loaded"
 }
 
-type View = { type: "models" } | { type: "versions"; group: Group } | { type: "bench" } | { type: "import" } | { type: "server" }
+type View =
+  | { type: "models" }
+  | { type: "versions"; group: Group; from?: "search" }
+  | { type: "search" }
+  | { type: "bench" } | { type: "import" } | { type: "server" }
 
 export function DialogLocalCode(props: {
   model?: ModelSelection
@@ -163,6 +173,8 @@ export function DialogLocalCode(props: {
   )
   const [confirm, setConfirm] = createSignal<{ text: string; action: string; run: () => Promise<unknown> }>()
   const [waiting, setWaiting] = createSignal<string>()
+  // Kept here, so going back from a result's sizes shows the same search.
+  const [query, setQuery] = createSignal("")
 
   // Follows downloads, loads and benchmarks while the sheet is open.
   const timer = setInterval(() => {
@@ -254,6 +266,7 @@ export function DialogLocalCode(props: {
               server: "Model server",
               import: props.importKind === "skill" ? "Import skills" : "Import MCP servers",
               models: "Models",
+              search: "Search Hugging Face",
               versions: view().type === "versions" ? (view() as { group: Group }).group.display_name : "",
             }[view().type]
           }
@@ -352,6 +365,7 @@ export function DialogLocalCode(props: {
                         <span class="truncate text-[13px] text-v2-text-text-muted">
                           {[
                             group.maker,
+                            ...(group.community ? ["Community"] : []),
                             group.vision === "ready" || group.vision === "included"
                               ? "Text & Images"
                               : group.vision === "download"
@@ -373,13 +387,53 @@ export function DialogLocalCode(props: {
                   )}
                 </For>
               </div>
+              <button
+                type="button"
+                data-action="localcode-hf-search"
+                class="flex min-h-12 flex-col rounded-[8px] bg-v2-background-bg-layer-02 px-3 py-2 text-start"
+                onClick={() => setView({ type: "search" })}
+              >
+                <span class="text-v2-text-text-base">Search Hugging Face</span>
+                <span class="text-[13px] text-v2-text-text-muted">Any GGUF model. Community models are not verified.</span>
+              </button>
               <Button variant="ghost" size="large" data-action="localcode-bench" onClick={() => setView({ type: "bench" })}>
                 Benchmark this model
               </Button>
             </Match>
 
             <Match when={view().type === "versions" && (view() as { group: Group }).group}>
-              {(group) => <Versions group={group()} onPick={(q) => pick(group(), q)} onBack={() => setView({ type: "models" })} />}
+              {(group) => (
+                <Versions
+                  group={group()}
+                  onPick={(q) => pick(group(), q)}
+                  onBack={() =>
+                    setView((view() as { from?: string }).from === "search" ? { type: "search" } : { type: "models" })
+                  }
+                />
+              )}
+            </Match>
+
+            <Match when={view().type === "search"}>
+              <HfSearch
+                query={query()}
+                onQuery={setQuery}
+                onOpen={(r) =>
+                  setView({
+                    type: "versions",
+                    from: "search",
+                    group: catalog()?.groups.find((g) => g.key === r.key) ?? {
+                      key: r.key,
+                      display_name: r.display_name,
+                      maker: r.repo.split("/")[0] ?? "",
+                      hf_repo: r.repo,
+                      current: false,
+                      recommended: false,
+                      community: r.status === "community",
+                    },
+                  })
+                }
+                onBack={() => setView({ type: "models" })}
+              />
             </Match>
 
             <Match when={view().type === "import"}>
@@ -410,7 +464,7 @@ function Versions(props: { group: Group; onPick: (q: Quant) => void; onBack: () 
   const [quants] = load(
     () => props.group.key,
     (key) =>
-      get<{ quants: Quant[]; largest_fit_idx?: number | null; error?: string }>(
+      get<{ quants: Quant[]; largest_fit_idx?: number | null; community?: boolean; listing?: boolean; error?: string }>(
         `/quants?group=${encodeURIComponent(key)}`,
       ),
   )
@@ -419,17 +473,23 @@ function Versions(props: { group: Group; onPick: (q: Quant) => void; onBack: () 
     return i == null ? undefined : quants()?.quants[i]?.alias
   }
   const rows = (downloaded: boolean) => (quants()?.quants ?? []).filter((q) => (q.downloaded || q.current) === downloaded)
+  const community = () => props.group.community || quants()?.community
   const Row = (q: Quant) => (
     <button
       type="button"
       data-action="localcode-quant"
-      disabled={tooBig(q.fit) && !q.downloading}
+      disabled={(tooBig(q.fit) || !!q.unsupported) && !q.downloading}
       class="flex min-h-12 items-center gap-3 border-b border-v2-border-border-muted px-1 py-2 text-start last:border-b-0 disabled:opacity-50"
       onClick={() => props.onPick(q)}
     >
-      <span class="min-w-0 flex-1 truncate text-v2-text-text-base">
-        {q.label}
-        {q.recommended ? " ★" : q.alias === max() ? " max" : ""}
+      <span class="flex min-w-0 flex-1 flex-col">
+        <span class="truncate text-v2-text-text-base">
+          {q.label}
+          {q.recommended ? " ★" : q.alias === max() ? " max" : ""}
+        </span>
+        <Show when={q.unsupported}>
+          <span class="text-[13px] text-v2-text-text-muted">{q.unsupported}</span>
+        </Show>
       </span>
       <span class="w-16 shrink-0 text-end text-[13px] text-v2-text-text-muted">{gb(q.size_gb)}</span>
       <span class="w-24 shrink-0 text-end text-[13px] text-v2-text-text-muted">
@@ -464,9 +524,118 @@ function Versions(props: { group: Group; onPick: (q: Quant) => void; onBack: () 
             {Heading("Available to download")}
             <For each={rows(false)}>{Row}</For>
           </Show>
+          <Show when={!quants()?.quants.length}>
+            <span class="px-1 text-v2-text-text-muted">
+              {quants()?.listing ? "Reading model files…" : "No standalone GGUF weights found."}
+            </span>
+          </Show>
           <span class="px-1 pt-2 text-[13px] text-v2-text-text-muted">★ recommended · max = largest that fits</span>
+          <Show when={community()}>
+            <span data-slot="localcode-community-note" class="px-1 text-[13px] text-v2-text-text-muted">
+              Community model from huggingface.co/{props.group.hf_repo}. Not verified by LocalCode: its file is checked
+              before downloading.
+            </span>
+          </Show>
         </Show>
       </Show>
+      <Button variant="ghost" size="large" onClick={props.onBack}>
+        Back
+      </Button>
+    </div>
+  )
+}
+
+// Any GGUF repo on Hugging Face, as on the Mac. The search runs on the Mac (the phone never talks to Hugging Face)
+// a moment after typing stops; picking a result opens its sizes, where every download still waits for a tap.
+function HfSearch(props: {
+  query: string
+  onQuery: (value: string) => void
+  onOpen: (r: HfResult) => void
+  onBack: () => void
+}) {
+  const [typed, setTyped] = createSignal(props.query)
+  const [asked, setAsked] = createSignal(props.query.trim())
+  let timer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(timer))
+  const type = (value: string) => {
+    setTyped(value)
+    props.onQuery(value)
+    clearTimeout(timer)
+    timer = setTimeout(() => setAsked(value.trim()), 500)
+  }
+  const [found] = load(
+    () => asked() || undefined,
+    (q) => get<{ results: HfResult[]; error?: string }>(`/hf/search?q=${encodeURIComponent(q)}`),
+  )
+  const error = () => found.error ?? found()?.error
+  const sections = () => (asked() ? hfSections(found()?.results ?? []) : [])
+  return (
+    <div class="flex flex-col gap-1">
+      <input
+        data-slot="localcode-hf-query"
+        type="search"
+        enterkeyhint="search"
+        autocapitalize="off"
+        autocorrect="off"
+        spellcheck={false}
+        placeholder="Model name, for example qwen coder"
+        class="rounded-[6px] border border-v2-border-border-muted bg-v2-background-bg-base px-2 py-2 text-[16px] text-v2-text-text-base"
+        value={typed()}
+        onInput={(event) => type(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter") return
+          clearTimeout(timer)
+          setAsked(typed().trim())
+        }}
+      />
+      <Switch>
+        <Match when={!asked()}>
+          <span class="px-1 pt-1 text-[13px] text-v2-text-text-muted">
+            Any GGUF model on Hugging Face. Community models are not verified by LocalCode.
+          </span>
+        </Match>
+        <Match when={found.loading}>
+          <span class="px-1 pt-1 text-v2-text-text-muted">Searching…</span>
+        </Match>
+        <Match when={error()}>
+          <span data-slot="localcode-hf-error" class="px-1 pt-1 text-v2-text-feedback-danger-base">
+            {String(error())}
+          </span>
+        </Match>
+        <Match when={!sections().length}>
+          <span class="px-1 pt-1 text-v2-text-text-muted">No GGUF models found.</span>
+        </Match>
+        <Match when={true}>
+          <For each={sections()}>
+            {(section) => (
+              <>
+                <span class="px-1 pt-2 text-[13px] font-semibold text-v2-text-text-base">{section.title}</span>
+                <For each={section.results}>
+                  {(r) => (
+                    <button
+                      type="button"
+                      data-action="localcode-hf-result"
+                      disabled={r.status === "blocked"}
+                      class="flex min-h-12 items-center gap-3 border-b border-v2-border-border-muted px-1 py-2 text-start last:border-b-0 disabled:opacity-60"
+                      onClick={() => props.onOpen(r)}
+                    >
+                      <span class="flex min-w-0 flex-1 flex-col">
+                        <span class="break-words text-v2-text-text-base">{hfRowName(r)}</span>
+                        <span class="text-[13px] text-v2-text-text-muted">
+                          {r.status === "blocked" && r.reason
+                            ? r.reason
+                            : [r.params, r.architecture].filter(Boolean).join(" · ")}
+                        </span>
+                      </span>
+                      <span class="shrink-0 text-[13px] text-v2-text-text-muted">{countLabel(r.downloads ?? 0)} downloads</span>
+                    </button>
+                  )}
+                </For>
+              </>
+            )}
+          </For>
+        </Match>
+      </Switch>
       <Button variant="ghost" size="large" onClick={props.onBack}>
         Back
       </Button>

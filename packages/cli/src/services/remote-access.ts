@@ -190,7 +190,7 @@ const ALLOWED_WRITES = [/^\/api\/experimental\/mcp\/[^/]+\/(connect|disconnect)$
 // importing MCP servers and skills already on this Mac. Never its port, models folder or voice. The phone never sees the supervisor's token.
 // The model server's status, start, stop and API port (/server) too; its API key never leaves the Mac.
 const CONTROL_GET =
-  /^\/localcode\/(status|catalog|quants|progress|bench|bench\/history|import\/detect|server)$/
+  /^\/localcode\/(status|catalog|quants|hf\/search|progress|bench|bench\/history|import\/detect|server)$/
 const CONTROL_POST =
   /^\/localcode\/(select|cancel|vision\/install|bench|bench\/cancel|bench\/history\/delete|import\/apply|server\/start|server\/stop|server\/port|support\/report)$/
 const CONTROL_BODY_LIMIT = 16 * 1024
@@ -227,10 +227,18 @@ export function controlRoute(canonical: string, method: string, query: string) {
   const allowed = method === "GET" ? CONTROL_GET : method === "POST" ? CONTROL_POST : undefined
   if (!allowed?.test(canonical)) return undefined
   const path = canonical.slice("/localcode".length)
+  if (path === "/hf/search") {
+    // Hugging Face search runs on the Mac: the phone only sends the words (or a huggingface.co link) to look for.
+    const q = (new URLSearchParams(query).get("q") ?? "").trim()
+    return q && q.length <= 200 && !/[\u0000-\u001f\u007f]/.test(q) ? `${path}?q=${encodeURIComponent(q)}` : undefined
+  }
   if (path !== "/quants") return path
-  // The one query LocalCode reads: which model family's versions to list.
+  // The one query LocalCode reads: which model family's versions to list, or a Hugging Face repo (hf:owner/repo).
   const group = new URLSearchParams(query).get("group") ?? ""
-  return /^[A-Za-z0-9._-]{1,80}$/.test(group) ? `${path}?group=${encodeURIComponent(group)}` : undefined
+  const ok =
+    /^[A-Za-z0-9._-]{1,80}$/.test(group) ||
+    (/^hf:[A-Za-z0-9][A-Za-z0-9._-]{0,95}\/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(group) && !group.includes(".."))
+  return ok ? `${path}?group=${encodeURIComponent(group)}` : undefined
 }
 
 export function blockedRoute(canonical: string, method: string) {

@@ -595,6 +595,15 @@ describe("LocalCode model manager from the phone", () => {
   test("only model, vision and benchmark actions map to the supervisor", () => {
     expect(RemoteAccess.controlRoute("/localcode/status", "GET", "")).toBe("/status")
     expect(RemoteAccess.controlRoute("/localcode/quants", "GET", "group=qwen&x=1")).toBe("/quants?group=qwen")
+    expect(RemoteAccess.controlRoute("/localcode/quants", "GET", "group=hf%3Abartowski%2FFoo-7B-GGUF")).toBe(
+      "/quants?group=hf%3Abartowski%2FFoo-7B-GGUF",
+    )
+    expect(RemoteAccess.controlRoute("/localcode/quants", "GET", "group=hf%3A..%2Fx")).toBeUndefined()
+    expect(RemoteAccess.controlRoute("/localcode/quants", "GET", "group=hf%3Aa%2Fb%2Fc")).toBeUndefined()
+    expect(RemoteAccess.controlRoute("/localcode/hf/search", "GET", "q=qwen+coder&x=1")).toBe("/hf/search?q=qwen%20coder")
+    expect(RemoteAccess.controlRoute("/localcode/hf/search", "GET", "")).toBeUndefined()
+    expect(RemoteAccess.controlRoute("/localcode/hf/search", "GET", `q=${"a".repeat(201)}`)).toBeUndefined()
+    expect(RemoteAccess.controlRoute("/localcode/hf/search", "POST", "q=x")).toBeUndefined()
     expect(RemoteAccess.controlRoute("/localcode/select", "POST", "")).toBe("/select")
     expect(RemoteAccess.controlRoute("/localcode/vision/install", "POST", "")).toBe("/vision/install")
     expect(RemoteAccess.controlRoute("/localcode/bench/cancel", "POST", "")).toBe("/bench/cancel")

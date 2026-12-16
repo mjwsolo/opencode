@@ -1095,6 +1095,8 @@ export type PhoneSettings = {
   permissions: "prompt" | "autoaccept"
   disabled_skills: string[]
   reasoning?: ThinkingSetting
+  project_context?: boolean
+  experimental?: boolean
 }
 
 export const getSettings = () => get<PhoneSettings>("/settings")

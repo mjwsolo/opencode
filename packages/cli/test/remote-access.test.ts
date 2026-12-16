@@ -718,9 +718,9 @@ describe("the phone lands in the chat open on the Mac", () => {
 })
 
 describe("the Mac's session switches from the phone", () => {
-  let stored: RemoteAccess.PhoneSettings = { sandbox: true, sandbox_network: true, permissions: "prompt", disabled_skills: [], reasoning: "off" }
+  let stored: RemoteAccess.PhoneSettings = { sandbox: true, sandbox_network: true, permissions: "prompt", disabled_skills: [], reasoning: "off", project_context: true, experimental: false }
   beforeEach(async () => {
-    stored = { sandbox: true, sandbox_network: true, permissions: "prompt", disabled_skills: [], reasoning: "off" }
+    stored = { sandbox: true, sandbox_network: true, permissions: "prompt", disabled_skills: [], reasoning: "off", project_context: true, experimental: false }
     await remote.stop()
     remote = RemoteAccess.make({
       target: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`,
@@ -751,6 +751,13 @@ describe("the Mac's session switches from the phone", () => {
     expect(RemoteHost.phoneSettings({ session: { reasoning: "on" } }).reasoning).toBe("medium")
     expect(RemoteHost.phoneSettings({ session: { reasoning: "loud" } }).reasoning).toBe("off")
     expect(RemoteHost.phoneSettings({}).reasoning).toBe("off")
+    expect(RemoteAccess.settingsChange({ experimental: true, project_context: false })).toEqual({ experimental: true, project_context: false })
+    expect(RemoteAccess.settingsChange({ experimental: "yes" })).toBeUndefined()
+    expect(RemoteHost.phoneSettings({}).project_context).toBe(true)
+    expect(RemoteHost.phoneSettings({ session: { project_context: false }, experimental: { enabled: true } })).toMatchObject({
+      project_context: false,
+      experimental: true,
+    })
     for (const bad of [{}, [], null, { sandbox: "false" }, { permissions: "yolo" }, { model: "x" }, { sandbox: true, shell: "rm" }, { disabled_skills: ["../x"] }])
       expect(RemoteAccess.settingsChange(bad)).toBeUndefined()
     expect((await fetch(`${base}/localcode/settings`)).status).toBe(401)
@@ -776,8 +783,18 @@ describe("the Mac's session switches from the phone", () => {
       body: JSON.stringify({ sandbox: false, permissions: "autoaccept" }),
     })
     expect(ok.status).toBe(200)
-    expect(stored).toEqual({ sandbox: false, sandbox_network: true, permissions: "autoaccept", disabled_skills: [], reasoning: "off" })
+    expect(stored).toEqual({ sandbox: false, sandbox_network: true, permissions: "autoaccept", disabled_skills: [], reasoning: "off", project_context: true, experimental: false })
     expect(seen.some((call) => call.url?.startsWith("/localcode"))).toBe(false)
+  })
+})
+
+describe("phone settings in the Mac's settings file", () => {
+  test("Experimental features is written where the Mac reads it", async () => {
+    const draft: any = {}
+    const access = RemoteHost.settingsAccess({ get: async () => draft, update: async (fn) => (fn(draft), draft) })
+    const out = await access.set({ experimental: true, project_context: false, reasoning: "high" })
+    expect(draft).toEqual({ session: { project_context: false, reasoning: "high" }, experimental: { enabled: true } })
+    expect(out).toMatchObject({ experimental: true, project_context: false, reasoning: "high" })
   })
 })
 

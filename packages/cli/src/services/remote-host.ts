@@ -51,6 +51,8 @@ export function phoneSettings(info: any): RemoteAccess.PhoneSettings {
         : RemoteAccess.THINKING.includes(session.reasoning)
           ? session.reasoning
           : "off",
+    project_context: session.project_context !== false,
+    experimental: info?.experimental?.enabled === true,
   }
 }
 
@@ -63,7 +65,9 @@ export function settingsAccess(config: { get: () => Promise<any>; update: (fn: (
         .update((draft) => {
           const session = ((draft as any).session ??= {})
           for (const [key, value] of Object.entries(change)) {
-            if (key === "disabled_skills" && Array.isArray(value) && value.length === 0) delete session[key]
+            // The one Experimental features switch lives outside the session settings, as on the Mac.
+            if (key === "experimental") ((draft as any).experimental ??= {}).enabled = value
+            else if (key === "disabled_skills" && Array.isArray(value) && value.length === 0) delete session[key]
             else session[key] = value
           }
         })

@@ -86,6 +86,23 @@ export function LocalCodePermissions(props: { fallback: JSX.Element }) {
                 <Switch checked={s().sandbox_network} onChange={(on) => change({ sandbox_network: on })} />
               </div>
             </SettingsRow>
+            <Show when={s().project_context !== undefined}>
+              <SettingsRow title="Use project context" description="Send this project's LOCALCODE.md to the model with every request.">
+                <div data-action="localcode-project-context">
+                  <Switch checked={s().project_context !== false} onChange={(on) => change({ project_context: on })} />
+                </div>
+              </SettingsRow>
+            </Show>
+            <Show when={s().experimental !== undefined}>
+              <SettingsRow
+                title="Experimental features"
+                description="Features still being tested, such as Computer use. They may change. Same switch as on the Mac."
+              >
+                <div data-action="localcode-experimental">
+                  <Switch checked={s().experimental === true} onChange={(on) => change({ experimental: on })} />
+                </div>
+              </SettingsRow>
+            </Show>
             <SettingsRow
               title="Create a support report"
               description="A file to send the LocalCode team: no chats or code; keys, names and addresses removed. Read it before sending."

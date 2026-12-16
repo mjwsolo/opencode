@@ -203,6 +203,10 @@ export type PhoneSettings = {
   readonly disabled_skills: ReadonlyArray<string>
   /** Settings > Thinking on the Mac: each model uses its nearest level. */
   readonly reasoning: Thinking
+  /** Settings > Use project context: send the project's LOCALCODE.md with every request. */
+  readonly project_context: boolean
+  /** Settings > Experimental features (experimental.enabled), the one switch for features still being tested. */
+  readonly experimental: boolean
 }
 
 export const THINKING = ["off", "low", "medium", "high", "max"] as const
@@ -213,7 +217,11 @@ export function settingsChange(body: unknown): Partial<PhoneSettings> | undefine
   if (body === null || typeof body !== "object" || Array.isArray(body)) return undefined
   const out: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(body)) {
-    if ((key === "sandbox" || key === "sandbox_network") && typeof value === "boolean") out[key] = value
+    if (
+      (key === "sandbox" || key === "sandbox_network" || key === "project_context" || key === "experimental") &&
+      typeof value === "boolean"
+    )
+      out[key] = value
     else if (key === "permissions" && (value === "prompt" || value === "autoaccept")) out[key] = value
     else if (key === "reasoning" && THINKING.includes(value as Thinking)) out[key] = value
     else if (

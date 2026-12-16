@@ -19,6 +19,7 @@ let host: Awaited<ReturnType<typeof RemoteHost.serve>>
 let socket = ""
 let saved: RemoteAccess.StoredDevice[] = []
 let signedOut = 0
+let nodesOut: RemoteAccess.SignedOutNode[] = []
 let addresses: RemoteAccess.Address[] = []
 let lines: string[] = []
 
@@ -29,7 +30,8 @@ function makeRemote(target: string) {
     store: { load: () => saved, save: (list) => void (saved = [...list]) },
     signOuts: { load: () => signedOut, save: (at) => ((signedOut = at), true) },
     discover: () => addresses,
-    verifyPeer: async () => true,
+    signedOutNodes: { load: () => [...nodesOut], save: (list) => ((nodesOut = [...list]), true) },
+    identify: async () => ({ kind: "owner", node: "nPHONE1CNTRL", name: "iphone (iOS)" }),
     tailscaleAvailable: () => true,
     overlap: () => false,
     notify: () => {},
@@ -42,6 +44,7 @@ function makeRemote(target: string) {
 beforeEach(async () => {
   saved = []
   signedOut = 0
+  nodesOut = []
   lines = []
   addresses = [{ kind: "tailscale", host: "127.0.0.1" }]
   upstream = http.createServer((_req, res) => res.end("{}"))
@@ -84,13 +87,9 @@ function ask(...requests: unknown[]) {
   })
 }
 
-// A phone opening the pairing link and reading the six digits off its wait page.
-async function phoneRequests(link: string) {
-  const first = await fetch(link, { redirect: "manual", headers: { "user-agent": IPHONE } })
-  const wait = first.headers.get("location")!
-  const base = new URL(link).origin
-  const body = await (await fetch(`${base}${wait}`, { redirect: "manual" })).text()
-  return { wait, base, digits: body.match(/id="check"[^>]*>(\d{3}) (\d{3})</)!.slice(1).join("") }
+// A phone of the owner's Tailscale account opening the link: it is simply let in.
+async function phoneOpens(link: string) {
+  return fetch(link, { redirect: "manual", headers: { "user-agent": IPHONE } })
 }
 
 describe("host control socket", () => {
@@ -101,61 +100,54 @@ describe("host control socket", () => {
     expect(state.port).toBeGreaterThan(0)
     expect(state.addresses).toEqual([{ kind: "tailscale", host: "127.0.0.1" }])
     expect(state.devices).toEqual([])
-    expect(state.requests).toEqual([])
+    expect(state.signedOut).toEqual([])
     expect(state.problem).toBeUndefined()
     expect(lines.some((line) => line.startsWith("sharing on http://127.0.0.1:"))).toBe(true)
   })
 
-  test("pair returns the one-time link, a terminal QR code and its lifetime", async () => {
-    const [state, pair] = await ask({ op: "state" }, { op: "pair" })
-    expect(pair.link).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${state.port}/auth/connect/[A-Za-z0-9_-]{16,64}$`))
-    expect(pair.expiresIn).toBe(300)
-    expect(pair.qr.split("\n").length).toBeGreaterThan(10)
-    expect(pair.qr).toMatch(/^[▀▄█ \n]+$/)
+  test("link returns the address to open and a terminal QR code", async () => {
+    const [state, link] = await ask({ op: "state" }, { op: "link" })
+    expect(link.link).toBe(`http://127.0.0.1:${state.port}/`)
+    expect(link.qr.split("\n").length).toBeGreaterThan(10)
+    expect(link.qr).toMatch(/^[▀▄█ \n]+$/)
   })
 
-  test("approve: wrong digits are refused, the phone's digits approve it", async () => {
-    const [pair] = await ask({ op: "pair" })
-    const { wait, base, digits } = await phoneRequests(pair.link)
+  test("an owner device opens the link with no pairing and shows up as a device", async () => {
+    const [link] = await ask({ op: "link" })
+    const response = await phoneOpens(link.link)
+    expect(response.status).toBe(200)
+    expect(response.headers.get("set-cookie")).toContain("localcode_remote=")
     const [state] = await ask({ op: "state" })
-    expect(state.requests.map((r: any) => r.name)).toEqual(["iPhone (Safari)"])
-    const wrong = digits === "000000" ? "111111" : "000000"
-    expect(await ask({ op: "approve", digits: wrong })).toEqual([{ result: "wrong" }])
-    expect(await ask({ op: "approve", digits })).toEqual([{ result: "approved" }])
-    const signedIn = await fetch(`${base}${wait}`, { redirect: "manual" })
-    expect(signedIn.status).toBe(303)
-    expect(signedIn.headers.get("set-cookie")).toContain("localcode_remote=")
+    expect(state.devices.map((d: any) => d.name)).toEqual(["iphone (iOS), Safari"])
+    expect(state.devices[0].hash).toBeUndefined()
+    expect(state.devices[0].node).toBeUndefined()
+  })
+
+  test("signout keeps a device out until allow lets it in again; revoke signs every device out", async () => {
+    const [link] = await ask({ op: "link" })
+    await phoneOpens(link.link)
+    const [state] = await ask({ op: "state" })
+    expect(await ask({ op: "signout", id: state.devices[0].id })).toEqual([{ ok: true }])
     const [after] = await ask({ op: "state" })
-    expect(after.devices.map((d: any) => d.name)).toEqual(["iPhone (Safari)"])
-    expect(after.requests).toEqual([])
-    expect(after.devices[0].hash).toBeUndefined()
-  })
+    expect(after.devices).toEqual([])
+    expect(after.signedOut.map((d: any) => d.node)).toEqual(["nPHONE1CNTRL"])
+    expect((await phoneOpens(link.link)).status).toBe(403)
+    expect(await ask({ op: "signout", id: "nope" })).toEqual([{ ok: false }])
 
-  test("three wrong tries deny every waiting request", async () => {
-    const [pair] = await ask({ op: "pair" })
-    await phoneRequests(pair.link)
-    const replies = await ask(
-      { op: "approve", digits: "abc" },
-      { op: "approve", digits: "abc" },
-      { op: "approve", digits: "abc" },
-    )
-    expect(replies).toEqual([{ result: "wrong" }, { result: "wrong" }, { result: "denied" }])
-    const [state] = await ask({ op: "state" })
-    expect(state.requests).toEqual([])
-  })
+    expect(await ask({ op: "allow", node: "nPHONE1CNTRL" })).toEqual([{ ok: true }])
+    expect((await ask({ op: "state" }))[0].signedOut).toEqual([])
+    expect((await phoneOpens(link.link)).status).toBe(200)
 
-  test("deny drops the request; revoke signs every device out", async () => {
-    const [pair] = await ask({ op: "pair" })
-    await phoneRequests(pair.link)
-    const [state] = await ask({ op: "state" })
-    expect(await ask({ op: "deny", id: state.requests[0].id })).toEqual([{ ok: true }])
-    expect((await ask({ op: "state" }))[0].requests).toEqual([])
-
-    const [again] = await ask({ op: "pair" })
-    const { digits } = await phoneRequests(again.link)
-    expect(await ask({ op: "approve", digits })).toEqual([{ result: "approved" }])
     expect(await ask({ op: "revoke" })).toEqual([{ ok: true }])
-    expect((await ask({ op: "state" }))[0].devices).toEqual([])
+    const [revoked] = await ask({ op: "state" })
+    expect(revoked.devices).toEqual([])
+    expect(revoked.signedOut).toHaveLength(1)
+    expect((await phoneOpens(link.link)).status).toBe(403)
+  })
+
+  test("there is nothing to pair: the old pairing ops are unknown", async () => {
+    const replies = await ask({ op: "pair" }, { op: "approve", digits: "123456" }, { op: "deny", id: "x" })
+    for (const reply of replies) expect(reply.error).toContain("unknown op")
   })
 
   test("unknown ops, bad JSON and bad arguments get an error, and the connection stays usable", async () => {
@@ -163,8 +155,8 @@ describe("host control socket", () => {
       { op: "launch-missiles" },
       "not json",
       [1, 2],
-      { op: "approve", digits: 123456 },
-      { op: "deny" },
+      { op: "signout", id: 123456 },
+      { op: "allow" },
       { op: "state" },
     )
     expect(replies[0].error).toContain("unknown op")
@@ -175,7 +167,7 @@ describe("host control socket", () => {
     expect(replies[5].port).toBeGreaterThan(0)
   })
 
-  test("without Tailscale it reports the problem, refuses to pair, and starts once Tailscale is back", async () => {
+  test("without Tailscale it reports the problem, has no link, and starts once Tailscale is back", async () => {
     await host.close()
     addresses = []
     lines = []
@@ -187,10 +179,10 @@ describe("host control socket", () => {
       retryMs: 50,
       watchMs: 20,
     })
-    const [state, pair] = await ask({ op: "state" }, { op: "pair" })
+    const [state, link] = await ask({ op: "state" }, { op: "link" })
     expect(state.problem).toBe("no-tailscale")
     expect(state.port).toBe(0)
-    expect(pair.error).toContain("not sharing")
+    expect(link.error).toContain("not sharing")
     addresses = [{ kind: "tailscale", host: "127.0.0.1" }]
     await Bun.sleep(200)
     const [after] = await ask({ op: "state" })

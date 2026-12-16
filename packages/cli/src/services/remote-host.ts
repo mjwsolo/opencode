@@ -9,16 +9,16 @@ import { RemoteAccess } from "./remote-access"
 
 // `localcode host`: phone access without a terminal. The same RemoteAccess the TUI's /remote drives (its header
 // documents the security model, unchanged here), started at launch instead of when the owner types /remote, and driven
-// through a unix socket that only this user can open. Pairing still needs the six digits typed on this Mac: the socket
-// is local, so a phone can file a request but never approve one.
+// through a unix socket that only this user can open. There is nothing to pair: a device signed in to this Mac's
+// Tailscale account just opens the link. The socket is where the owner signs devices out and allows them again.
 //
 // Protocol: one JSON object per line in, one JSON object per line out.
-//   {"op":"state"}                      -> the RemoteAccess State (port, addresses, devices, requests, problem)
-//   {"op":"pair"}                       -> {"link", "qr", "expiresIn"}
-//   {"op":"approve","digits":"123456"}  -> {"result":"approved"|"wrong"|"denied"}
-//   {"op":"deny","id":"..."}            -> {"ok":true}
-//   {"op":"revoke"}                     -> {"ok":boolean}
-//   anything else                       -> {"error":"..."}
+//   {"op":"state"}                 -> the RemoteAccess State (port, addresses, devices, signedOut, problem)
+//   {"op":"link"}                  -> {"link", "qr"}: the address to open on a phone, as text and a terminal QR code
+//   {"op":"signout","id":"..."}    -> {"ok":boolean}: signs out a device (an id from state.devices) until allowed again
+//   {"op":"allow","node":"..."}    -> {"ok":boolean}: lets a signed-out device (a node from state.signedOut) in again
+//   {"op":"revoke"}                -> {"ok":boolean}: signs out every device
+//   anything else                  -> {"error":"..."}
 
 const RETRY_MS = 30_000
 const WATCH_MS = 10_000
@@ -75,14 +75,14 @@ export function settingsAccess(config: { get: () => Promise<any>; update: (fn: (
   }
 }
 
-/** The link a phone opens to pair, built as the /remote dialog builds it. */
-export function pairingLink(state: RemoteAccess.State, code: string) {
+/** The address a phone opens, as the /remote dialog shows it. */
+export function shareLink(state: RemoteAccess.State) {
   const first = state.addresses[0]
   if (!first) return undefined
-  return `http://${first.host}:${state.port}/auth/connect/${code}`
+  return `http://${first.host}:${state.port}/`
 }
 
-type Remote = Pick<RemoteAccess.Host, "start" | "state" | "pair" | "approve" | "deny" | "revoke" | "stop" | "onChange">
+type Remote = Pick<RemoteAccess.Host, "start" | "state" | "signOut" | "allow" | "revoke" | "stop" | "onChange">
 
 export async function serve(input: {
   readonly remote: Remote
@@ -97,7 +97,7 @@ export async function serve(input: {
   const log = input.log ?? ((line: string) => void process.stderr.write(`localcode host: ${line}\n`))
   const discover = input.discover ?? RemoteAccess.addresses
   const retryMs = input.retryMs ?? RETRY_MS
-  let last: RemoteAccess.State = { port: 0, addresses: [], devices: [], requests: [] }
+  let last: RemoteAccess.State = { port: 0, addresses: [], devices: [], signedOut: [] }
   let failure: string | undefined
   let lastAttempt = 0
   let summary = ""
@@ -122,7 +122,7 @@ export async function serve(input: {
         failure = undefined
       } catch (error) {
         failure = error instanceof Error ? error.message : String(error)
-        last = { port: 0, addresses: [], devices: [], requests: [] }
+        last = { port: 0, addresses: [], devices: [], signedOut: [] }
       }
       if (!stopped) note()
     })().finally(() => {
@@ -135,15 +135,15 @@ export async function serve(input: {
     return { ...last, port: 0, addresses: [], ...(failure ? { error: failure } : {}) }
   }
 
-  let requests = 0
   let devices = -1
+  let signedOut = -1
   const unsubscribe = remote.onChange(() => {
     const now = remote.state()
     if (!now) return
-    if (now.requests.length > requests) log(`${now.requests.at(-1)!.name} asks to pair; type its six digits to approve`)
-    if (devices >= 0 && now.devices.length !== devices) log(`${now.devices.length} paired device(s)`)
-    requests = now.requests.length
+    if (devices >= 0 && now.devices.length !== devices) log(`${now.devices.length} signed-in device(s)`)
+    if (signedOut >= 0 && now.signedOut.length !== signedOut) log(`${now.signedOut.length} signed-out device(s)`)
     devices = now.devices.length
+    signedOut = now.signedOut.length
   })
 
   const handle = async (line: string): Promise<unknown> => {
@@ -157,21 +157,19 @@ export async function serve(input: {
     switch (request.op) {
       case "state":
         return current()
-      case "pair": {
+      case "link": {
         const state = remote.state()
         if (!state) return { error: `not sharing: ${failure ?? problemText(last.problem)}` }
-        const pairing = remote.pair()
-        const link = pairingLink(state, pairing.code)
+        const link = shareLink(state)
         if (!link) return { error: "not sharing: no Tailscale address" }
-        return { link, qr: terminalQR(link), expiresIn: pairing.expiresIn }
+        return { link, qr: terminalQR(link) }
       }
-      case "approve":
-        if (typeof request.digits !== "string" || request.digits.length > 32) return { error: "digits must be a string" }
-        return { result: remote.approve(request.digits) }
-      case "deny":
+      case "signout":
         if (typeof request.id !== "string" || request.id.length > 128) return { error: "id must be a string" }
-        remote.deny(request.id)
-        return { ok: true }
+        return { ok: remote.signOut(request.id) }
+      case "allow":
+        if (typeof request.node !== "string" || request.node.length > 128) return { error: "node must be a string" }
+        return { ok: remote.allow(request.node) }
       case "revoke":
         return { ok: remote.revoke() }
       default:
@@ -242,7 +240,7 @@ export async function serve(input: {
 }
 
 /**
- * The pairing QR code as terminal text, drawn as LocalCode's /remote dialog draws it at its smallest size: uqr with the
+ * The link's QR code as terminal text, drawn as LocalCode's /remote dialog draws it at its smallest size: uqr with the
  * full four-module quiet zone and boosted error correction, two modules per character (light modules are blocks).
  */
 export function terminalQR(link: string) {

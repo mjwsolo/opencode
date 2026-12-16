@@ -32,14 +32,14 @@ export const PHONE_MENU: ReadonlySet<string> = new Set([...MAC_MENU, ...PHONE_ON
 export const HIDDEN_SERVER_COMMANDS: ReadonlySet<string> = new Set(["init"])
 
 /**
- * Mac commands that need the Mac itself (its window, speakers or the pairing code on its screen). Typed on the phone
+ * Mac commands that need the Mac itself (its window, speakers or the /remote dialog). Typed on the phone
  * they say so instead of going to the model as a message.
  */
 export const MAC_ONLY: Readonly<Record<string, string>> = {
   exit: "/exit closes LocalCode on the Mac. On the phone, just close this page.",
   quit: "/quit closes LocalCode on the Mac. On the phone, just close this page.",
   q: "/q closes LocalCode on the Mac. On the phone, just close this page.",
-  remote: "/remote sets up phone access and shows the pairing code on the Mac's screen. Open it there.",
+  remote: "/remote sets up phone access and signs devices out or back in. Open it on the Mac.",
   speak: "Reading aloud plays on the Mac's speakers, so it works only there.",
   say: "Reading aloud plays on the Mac's speakers, so it works only there.",
   terminal: "The terminal opens in the Mac's window, so it works only there.",

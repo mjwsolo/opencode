@@ -43,7 +43,8 @@ export function friendlyError(message: string | undefined): string {
 /** The error for an HTTP status from the /remote proxy, when the body did not say. */
 export function httpError(status: number): string {
   if (status === 404) return TOO_OLD
-  if (status === 401 || status === 403) return "This phone is no longer paired with your Mac. Pair it again from LocalCode on the Mac."
+  if (status === 401 || status === 403)
+    return "Your Mac did not let this device do that. If you signed it out, allow it again from LocalCode on your Mac."
   if (status === 502 || status === 503 || status === 504) return NOT_ANSWERING
   return `LocalCode on your Mac could not do that (error ${status}). Try again.`
 }

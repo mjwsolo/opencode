@@ -12,8 +12,9 @@ import { errorMessage } from "../util/error"
 
 // /remote: control this session from an iPhone over Tailscale, set up without leaving LocalCode. The dialog follows
 // Tailscale's live state and moves on by itself: install Tailscale on this Mac (size shown, one macOS password prompt),
-// sign in (QR code), add the iPhone (QR code to the App Store, detected when it joins), then pair: the QR code is a
-// one-time link, and the owner types the six digits the iPhone shows. See cli services/remote-access.ts for security.
+// sign in (QR code), add the iPhone (QR code to the App Store, detected when it joins), then open: the QR code is this
+// Mac's address. Devices signed in to the same Tailscale account just open it, with no pairing; the owner can sign one
+// out here and allow it again. See cli services/remote-access.ts for security.
 
 type Phase = "loading" | "install" | "installing" | "starting" | "signin" | "phone" | "share"
 
@@ -43,10 +44,9 @@ export function DialogRemote() {
   const [step, setStep] = createSignal("")
   const [failure, setFailure] = createSignal<string>()
   const [phoneSkipped, setPhoneSkipped] = createSignal(false)
-  const [share, setShare] = createSignal<{ state: RemoteState; link?: string; minutes: number }>()
+  const [share, setShare] = createSignal<{ state: RemoteState; link?: string }>()
   const [live, setLive] = createSignal<RemoteState | undefined>(host?.state())
-  const [typed, setTyped] = createSignal("")
-  const [codeAttempt, setCodeAttempt] = createSignal(0)
+  const [attempt, setAttempt] = createSignal(0)
   let connectAsked = false
   const abort = new AbortController()
 
@@ -66,7 +66,6 @@ export function DialogRemote() {
   onCleanup(() => {
     clearInterval(timer)
     abort.abort()
-    host?.cancelPairing()
   })
 
   // Ask Tailscale to connect (and so to produce a sign-in link) once it is installed but not running.
@@ -88,34 +87,23 @@ export function DialogRemote() {
     void host.tailscale.installSize().then((bytes) => setSize(bytes ?? 0))
   }
 
-  // Once Tailscale is ready, open the listener and show a fresh one-time pairing code.
+  // Once Tailscale is ready, open the listener and show this Mac's address.
   createEffect(() => {
     if (phase() !== "share" || !host) return
-    codeAttempt()
+    attempt()
     void host
       .start()
       .then((state) => {
         setLive(state)
         const first = state.addresses[0]
-        if (!first || state.problem) return setShare({ state, minutes: 0 })
-        const pairing = host.pair()
-        setShare({
-          state,
-          link: `${remoteURL(first, state.port)}/auth/connect/${pairing.code}`,
-          minutes: Math.round(pairing.expiresIn / 60),
-        })
+        if (!first || state.problem) return setShare({ state })
+        setShare({ state, link: `${remoteURL(first, state.port)}/` })
       })
       .catch((error) => setFailure(errorMessage(error)))
   })
 
   if (host) {
-    const unsubscribe = host.onChange(() => {
-      const next = host.state()
-      const before = live()?.requests.length ?? 0
-      setLive(next)
-      if (next && next.requests.length > before)
-        toast.show({ variant: "warning", message: `${next.requests.at(-1)!.name} asks to control LocalCode` })
-    })
+    const unsubscribe = host.onChange(() => setLive(host.state()))
     onCleanup(unsubscribe)
   }
 
@@ -134,30 +122,30 @@ export function DialogRemote() {
       .finally(() => setInstalling(false))
   }
 
-  const request = () => live()?.requests.at(-1)
-  const digit = (value: string) => {
-    const current = request()
-    if (!host || !current) return
-    const next = (typed() + value).slice(0, 6)
-    setTyped(next)
-    if (next.length < 6) return
-    setTyped("")
-    const result = host.approve(next)
-    if (result === "approved") {
-      toast.show({ variant: "success", message: `${current.name} can now control LocalCode` })
-      setCodeAttempt((value) => value + 1)
-    } else if (result === "denied") {
-      toast.show({ variant: "error", message: "Wrong digits three times; the request was denied" })
-      setCodeAttempt((value) => value + 1)
-    } else toast.show({ variant: "warning", message: "Those digits do not match the iPhone. Try again." })
-  }
-  const deny = () => {
-    const current = request()
-    if (!host || !current) return
-    setTyped("")
-    host.deny(current.id)
-    toast.show({ variant: "info", message: `${current.name} was denied` })
-    setCodeAttempt((value) => value + 1)
+  // Signed-in devices first, then signed-out ones, numbered 1 to 9 in that order: a number signs a device out or allows
+  // a signed-out one again.
+  const entries = createMemo(() => {
+    const state = live()
+    return [
+      ...(state?.devices ?? []).map((device) => ({ kind: "in" as const, device })),
+      ...(state?.signedOut ?? []).map((node) => ({ kind: "out" as const, node })),
+    ].slice(0, 9)
+  })
+  const pick = (index: number) => {
+    const entry = entries()[index]
+    if (!host || !entry || phase() !== "share") return
+    if (entry.kind === "in") {
+      if (host.signOut(entry.device.id))
+        toast.show({ variant: "info", message: `${entry.device.name} was signed out. Press ${index + 1} again to allow it.` })
+      else
+        toast.show({
+          variant: "error",
+          message: "Signed out in this window, but the sign-out could not be saved. Quit every LocalCode window to be sure.",
+        })
+      return
+    }
+    if (host.allow(entry.node.node)) toast.show({ variant: "success", message: `${entry.node.name} can use LocalCode again` })
+    else toast.show({ variant: "warning", message: `${entry.node.name} is allowed in this window only; it could not be saved.` })
   }
   const stop = () => {
     if (!host) return
@@ -171,7 +159,7 @@ export function DialogRemote() {
   }
   const revokeAll = () => {
     if (!host) return
-    if (host.revoke()) toast.show({ variant: "info", message: "All paired devices signed out" })
+    if (host.revoke()) toast.show({ variant: "info", message: "Every device was signed out. Allow one again with its number." })
     else
       toast.show({
         variant: "error",
@@ -182,14 +170,12 @@ export function DialogRemote() {
   Keymap.createLayer(() => ({
     mode: "modal",
     commands: [
-      ...["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].map((key) => ({
+      ...["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((key) => ({
         bind: key,
-        title: `Digit ${key}`,
+        title: `Sign out or allow device ${key}`,
         group: "Dialog",
-        run: () => digit(key),
+        run: () => pick(Number(key) - 1),
       })),
-      { bind: "backspace", title: "Delete digit", group: "Dialog", run: () => setTyped((value) => value.slice(0, -1)) },
-      { bind: "d", title: "Deny device", group: "Dialog", run: deny },
       { bind: "i", title: "Install Tailscale", group: "Dialog", run: ask },
       { bind: "y", title: "Download and install Tailscale", group: "Dialog", run: install },
       {
@@ -202,7 +188,7 @@ export function DialogRemote() {
         },
       },
       { bind: "p", title: "My iPhone already has Tailscale", group: "Dialog", run: () => setPhoneSkipped(true) },
-      { bind: "n", title: "New code", group: "Dialog", run: () => setCodeAttempt((value) => value + 1) },
+      { bind: "n", title: "Try again", group: "Dialog", run: () => setAttempt((value) => value + 1) },
       { bind: "r", title: "Sign out all devices", group: "Dialog", run: revokeAll },
       { bind: "s", title: "Stop sharing", group: "Dialog", run: stop },
     ],
@@ -229,7 +215,7 @@ export function DialogRemote() {
 
   const steps = (current: number) => (
     <text fg={theme.text.muted}>
-      {["Set up Tailscale", "Sign in", "Add your iPhone", "Pair"].map((name, index) =>
+      {["Set up Tailscale", "Sign in", "Add your iPhone", "Open it"].map((name, index) =>
         index === current ? `● ${name}` : index < current ? `✓ ${name}` : `○ ${name}`,
       ).join("   ")}
     </text>
@@ -352,74 +338,60 @@ export function DialogRemote() {
           </text>
         </>,
       )
-    const pendingRequest = request()
     const offline = (ts()?.phones.length ?? 0) > 0 && !ts()?.phones.some((phone) => phone.online)
+    const list = entries()
     return layout(
       <>
         {steps(3)}
-        <Show
-          when={pendingRequest}
-          fallback={
-            <box gap={1}>
-              <text fg={theme.text.base} wrapMode="word">
-                Point your iPhone camera at the code and tap the link. Then type the six digits the iPhone shows.
-              </text>
-              <Show when={offline}>
-                <text fg={theme.text.feedback.warning.base} wrapMode="word">
-                  Your iPhone is not connected to Tailscale right now: open the Tailscale app on it and switch it on.
-                </text>
-              </Show>
-              <text fg={theme.text.muted} wrapMode="word">
-                The code works once, for {value.minutes} minutes. In Safari, Share, then Add to Home Screen keeps
-                LocalCode one tap away.
-              </text>
-              <Show when={value.link}>
-                {(link) => (
-                  <Link href={link()} fg={theme.text.base}>
-                    {link()}
-                  </Link>
-                )}
-              </Show>
-            </box>
-          }
-        >
-          {(current) => (
-            <box gap={1}>
-              <text fg={theme.text.feedback.warning.base} attributes={TextAttributes.BOLD} wrapMode="word">
-                {current().name} at {current().address} asks to control LocalCode
-              </text>
-              <text fg={theme.text.base} wrapMode="word">
-                To allow it, type the six digits shown on your iPhone. Only do this if you just scanned the code
-                yourself: it will be able to do anything you can do in LocalCode, including running commands on this
-                Mac. Signing it out later ends its access but does not undo what it did. Press d to deny.
-              </text>
-              <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
-                {(typed() + "······").slice(0, 6).replace(/(.{3})/, "$1 ")}
-              </text>
-            </box>
-          )}
-        </Show>
+        <box gap={1}>
+          <text fg={theme.text.base} wrapMode="word">
+            Point your iPhone camera at the code and open the link. Any device signed in to your Tailscale account opens
+            LocalCode with nothing more to do. Other Tailscale accounts are refused.
+          </text>
+          <Show when={offline}>
+            <text fg={theme.text.feedback.warning.base} wrapMode="word">
+              Your iPhone is not connected to Tailscale right now: open the Tailscale app on it and switch it on.
+            </text>
+          </Show>
+          <text fg={theme.text.muted} wrapMode="word">
+            In Safari, Share, then Add to Home Screen keeps LocalCode one tap away.
+          </text>
+          <Show when={value.link}>
+            {(link) => (
+              <Link href={link()} fg={theme.text.base}>
+                {link()}
+              </Link>
+            )}
+          </Show>
+        </box>
         <box>
-          <text fg={theme.text.muted}>Paired devices</text>
-          <Show when={state.devices.length > 0} fallback={<text fg={theme.text.muted}>none yet</text>}>
-            <For each={state.devices}>
-              {(device) => (
-                <text fg={theme.text.base}>
-                  {device.name} · last used {new Date(device.lastSeen).toLocaleDateString()}
-                </text>
-              )}
+          <text fg={theme.text.muted}>Devices</text>
+          <Show when={list.length > 0} fallback={<text fg={theme.text.muted}>none yet</text>}>
+            <For each={list}>
+              {(entry, index) =>
+                entry.kind === "in" ? (
+                  <text fg={theme.text.base}>
+                    {index() + 1}  {entry.device.name} · last used {new Date(entry.device.lastSeen).toLocaleDateString()}
+                  </text>
+                ) : (
+                  <text fg={theme.text.muted}>
+                    {index() + 1}  {entry.node.name} · signed out {new Date(entry.node.at).toLocaleDateString()}
+                  </text>
+                )
+              }
             </For>
           </Show>
         </box>
         <text fg={theme.text.muted} wrapMode="word">
-          Sharing ends when you press s or quit LocalCode. r signs out every paired device; unused ones expire after 30
-          days.
+          Press a device's number to sign it out; it stays out until you press its number again. Every device on your
+          Tailscale account can do anything you can do in LocalCode, including running commands on this Mac. Sharing
+          ends when you press s or quit LocalCode.
         </text>
         <text fg={theme.text.muted} wrapMode="word">
           Experimental: it may change. Tell us what works and what breaks at github.com/mjwsolo/localcode/issues.
         </text>
       </>,
-      pendingRequest ? undefined : value.link,
+      value.link,
     )
   }
 
@@ -427,13 +399,8 @@ export function DialogRemote() {
     const p = phase()
     if (p === "share")
       return {
-        secondary: [
-          { title: "stop", key: "s", onTrigger: stop },
-          { title: "sign out devices", key: "r", onTrigger: revokeAll },
-        ],
-        primary: request()
-          ? [{ title: "deny", key: "d", onTrigger: deny }]
-          : [{ title: "new code", key: "n", onTrigger: () => setCodeAttempt((value) => value + 1) }],
+        secondary: [{ title: "stop", key: "s", onTrigger: stop }],
+        primary: [{ title: "sign out every device", key: "r", onTrigger: revokeAll }],
       }
     if (p === "install" && ts()?.install === "pkg")
       return asked() && size() !== undefined

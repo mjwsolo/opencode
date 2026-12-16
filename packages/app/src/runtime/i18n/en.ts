@@ -441,25 +441,27 @@ export const dict = {
   "server.connect.link": "Pairing link",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "Paste the full pairing link from /remote in LocalCode, or from Settings → Pairing on the server's computer.",
+    "Paste the full pairing link from Settings → Pairing on the server's computer.",
   "server.connect.password.prompt": "No pairing link?",
   "server.connect.password.use": "Use password",
-  "server.connect.password.hint": "Easier: type /remote in LocalCode on your Mac for a pairing link or QR code.",
+  "server.connect.password.hint":
+    "Easier: a device signed in to the same Tailscale account as your Mac just opens the address /remote shows in LocalCode on the Mac.",
   "server.connect.link.prompt": "Have a pairing link?",
   "server.connect.link.use": "Use pairing link",
   "server.connect.button": "Connect",
   "server.connect.address.invalid": "Enter a valid HTTP or HTTPS server address.",
   "server.connect.failed": "Could not connect. Check the server address and password, then try again.",
-  "server.connect.pair.link": "Type /remote in LocalCode on your Mac to get a pairing link and QR code.",
+  "server.connect.pair.link":
+    "On a device signed in to the same Tailscale account as your Mac, open the address /remote shows in LocalCode on the Mac. No pairing needed.",
   "server.connect.scan": "Scan QR code",
-  "server.connect.scan.description": "Point your camera at the QR code shown by /remote in LocalCode on your Mac.",
-  "server.connect.scan.invalid": "This is not a LocalCode pairing code. Scan the code shown by /remote in LocalCode.",
+  "server.connect.scan.description": "Point your camera at the pairing QR code from the server's computer.",
+  "server.connect.scan.invalid": "This is not a LocalCode pairing code. Scan the code from Settings → Pairing on the server's computer.",
   "server.connect.scan.failed": "This browser could not read the QR code. Enter your connection details manually.",
-  "server.connect.link.expired": "This pairing link expired or was already used. Run /remote in LocalCode for a new one.",
+  "server.connect.link.expired": "This pairing link expired or was already used. Make a new one on the server's computer.",
   "server.connect.link.unreachable":
     "Could not reach {{url}}. Check that this device can reach the server, then try again.",
   "server.connect.link.legacy":
-    "This pairing code is from an older version of LocalCode. Update LocalCode on the server, then run /remote again.",
+    "This pairing code is from an older version of LocalCode. Update LocalCode on the server, then pair again.",
   "server.connect.camera": "Pairing camera",
   "server.connect.camera.starting": "Opening camera…",
   "server.connect.mixedContent":

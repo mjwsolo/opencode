@@ -40,7 +40,7 @@ describe("errors on the phone say what happened and what to do", () => {
   test("HTTP statuses from the proxy", () => {
     expect(httpError(404)).toBe(TOO_OLD)
     expect(httpError(502)).toBe(NOT_ANSWERING)
-    expect(httpError(401)).toContain("Pair it again")
+    expect(httpError(401)).toContain("allow it again from LocalCode on your Mac")
     expect(httpError(500)).toContain("error 500")
   })
 

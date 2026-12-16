@@ -9,7 +9,8 @@ import { Tailscale } from "../../services/tailscale"
 import { SignalExit } from "../../signal-exit"
 
 // `localcode host`: what the TUI does for /remote, with no terminal. Starts the private server as the TUI does, shares
-// it over Tailscale at launch, and takes pairing commands on <run dir>/host.sock. Runs until SIGTERM or SIGINT.
+// it over Tailscale at launch, and takes device commands (sign out, allow again) on <run dir>/host.sock. Runs until
+// SIGTERM or SIGINT.
 export default Runtime.handler(
   Commands.commands.host,
   Effect.fnUntraced(function* (input) {

@@ -1,6 +1,6 @@
 // Phone access, provided by the host process that owns the TUI's server (see cli services/remote-access.ts, which
-// documents the security model). The TUI only drives it: /remote starts sharing, shows the pairing code, approves or
-// denies devices, signs them out and stops.
+// documents the security model). The TUI only drives it: /remote starts sharing, shows the link, signs devices out,
+// allows signed-out devices again and stops. There is no pairing: devices of this Mac's Tailscale account just open it.
 
 export type RemoteAddress = {
   readonly kind: "tailscale"
@@ -14,17 +14,17 @@ export type RemoteDevice = {
   readonly lastSeen: number
 }
 
-export type RemotePairingRequest = {
-  readonly id: string
+export type RemoteSignedOut = {
+  readonly node: string
   readonly name: string
-  readonly address: string
+  readonly at: number
 }
 
 export type RemoteState = {
   readonly port: number
   readonly addresses: ReadonlyArray<RemoteAddress>
   readonly devices: ReadonlyArray<RemoteDevice>
-  readonly requests: ReadonlyArray<RemotePairingRequest>
+  readonly signedOut: ReadonlyArray<RemoteSignedOut>
   readonly problem?: "no-tailscale" | "no-tailscale-cli" | "network-overlap"
 }
 
@@ -49,12 +49,10 @@ export type RemoteHost = {
   }
   readonly state: () => RemoteState | undefined
   readonly start: () => Promise<RemoteState>
-  readonly pair: () => { code: string; expiresIn: number }
-  /** Approves the waiting request whose phone shows these six digits. */
-  readonly approve: (digits: string) => "approved" | "wrong" | "denied"
-  /** Ends the current pairing code (called when /remote closes). */
-  readonly cancelPairing: () => void
-  readonly deny: (id: string) => void
+  /** Signs out one device until it is allowed again. False when unknown or the sign-out could not be saved. */
+  readonly signOut: (id: string) => boolean
+  /** Lets a signed-out device in again. False when that could not be saved. */
+  readonly allow: (node: string) => boolean
   /** False when the sign-out could not be saved, so another LocalCode window may still accept those devices. */
   readonly revoke: () => boolean
   readonly stop: () => Promise<void>

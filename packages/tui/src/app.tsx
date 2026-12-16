@@ -561,22 +561,21 @@ function App() {
     renderer.off(CliRenderEvents.FRAME, afterFrame)
     if (paletteTimer) clearTimeout(paletteTimer)
   })
-  // A phone asking to pair opens /remote wherever the owner is, so the request is approved or denied, never missed.
+  // A device of the owner's Tailscale account signing in for the first time is shown wherever the owner is, so one
+  // they did not expect is noticed (and can be signed out in /remote).
   const remote = remoteHost()
   if (remote) {
     // Switching the experimental setting off ends sharing at once: nothing stays reachable from the phone.
     createEffect(() => {
       if (!remoteEnabled() && remote.state()) void remote.stop()
     })
-    let seen = 0
+    let seen = new Set((remote.state()?.devices ?? []).map((device) => device.name))
     const off = remote.onChange(() => {
-      const count = remote.state()?.requests.length ?? 0
-      if (count > seen) {
-        // Never cover another dialog (a permission prompt, say); point the owner to /remote instead.
-        if (dialog.stack.length === 0) dialog.replace(() => <DialogRemote />)
-        else toast.show({ variant: "warning", message: "A phone asks to control LocalCode. Open /remote to answer." })
-      }
-      seen = count
+      const devices = remote.state()?.devices ?? []
+      const fresh = devices.find((device) => !seen.has(device.name))
+      if (fresh)
+        toast.show({ variant: "info", message: `${fresh.name} is using LocalCode. Sign it out in /remote if that is not you.` })
+      for (const device of devices) seen.add(device.name)
     })
     onCleanup(off)
     // The phone opens the chat that is open here.

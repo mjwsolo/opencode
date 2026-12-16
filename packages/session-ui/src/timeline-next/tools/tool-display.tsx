@@ -17,6 +17,7 @@ import { ErrorCard } from "./error-card"
 import { GlobTool, GrepTool, ListTool, WebFetchTool, WebSearchTool } from "./explore"
 import { PatchTool } from "./patch"
 import { ShellTool } from "./shell"
+import { ToolImages } from "./tool-images"
 
 /** The tools the New timeline draws its own way. Every other tool draws as it does in the current timeline. */
 const tools = new Map<string, Component<ToolProps>>([
@@ -113,6 +114,9 @@ export function ToolDisplay(props: ToolProps & { id: string; error?: string; sto
             <Dynamic component={render()} {...props} />
           </Match>
         </Switch>
+        <Show when={props.images?.length ? props.images : undefined}>
+          {(images) => <ToolImages images={images()} onLoad={props.onContentRendered} />}
+        </Show>
       </div>
     </Show>
   )

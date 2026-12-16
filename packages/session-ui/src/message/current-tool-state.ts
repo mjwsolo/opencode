@@ -31,6 +31,34 @@ export function currentToolOutput(tool: SessionMessageAssistantTool) {
   return text || undefined
 }
 
+/** Image types a tool result can show inline; others stay text-only. */
+const TOOL_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"])
+
+/** At most this many images show under one call, the latest ones. */
+export const TOOL_IMAGE_LIMIT = 4
+
+export type ToolImage = { readonly uri: string; readonly mime: string }
+
+/**
+ * The images a finished call returned, such as a computer-use screenshot, as `data:` URIs or `media:` refs. Only
+ * results the model saw are shown: a running call has none yet.
+ */
+export function currentToolImages(tool: SessionMessageAssistantTool): ToolImage[] {
+  if (tool.state.status !== "completed" && tool.state.status !== "error") return []
+  if (!tool.state.content) return []
+
+  return tool.state.content
+    .flatMap((item) => {
+      if (item.type !== "file") return []
+      const mime = item.mime.split(";", 1)[0]!.trim().toLowerCase()
+      if (!TOOL_IMAGE_MIMES.has(mime)) return []
+      if (!item.uri.startsWith("data:image/") && !item.uri.startsWith("media:")) return []
+
+      return [{ uri: item.uri, mime }]
+    })
+    .slice(-TOOL_IMAGE_LIMIT)
+}
+
 export function currentToolError(tool: SessionMessageAssistantTool) {
   if (tool.state.status !== "error") return undefined
 

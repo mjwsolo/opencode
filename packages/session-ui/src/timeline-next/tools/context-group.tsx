@@ -12,6 +12,7 @@ import {
   currentToolGroupedRead,
   currentToolInput,
   currentToolMetadata,
+  currentToolImages,
   currentToolOutput,
 } from "../../message/current-tool-state"
 import { AssistantReasoningContent } from "../../message/message-content"
@@ -340,6 +341,7 @@ function GroupItem(props: {
           input={currentToolInput(tool())}
           metadata={currentToolMetadata(tool())}
           output={currentToolOutput(tool())}
+          images={currentToolImages(tool())}
           error={currentToolError(tool())}
           stopped={toolStopped(tool())}
           status={tool().state.status}

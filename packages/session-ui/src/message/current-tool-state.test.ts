@@ -1,6 +1,13 @@
 import { describe, expect, test } from "bun:test"
 import type { SessionMessageAssistantTool } from "@opencode/client/promise"
-import { currentToolError, currentToolInput, currentToolMetadata, currentToolOutput } from "./current-tool-state"
+import {
+  currentToolError,
+  currentToolImages,
+  currentToolInput,
+  currentToolMetadata,
+  currentToolOutput,
+  TOOL_IMAGE_LIMIT,
+} from "./current-tool-state"
 
 const time = { created: 1 }
 
@@ -84,5 +91,65 @@ describe("current tool state", () => {
 
     expect(currentToolError(tool)).toBe("Command failed")
     expect(currentToolOutput(tool)).toBeUndefined()
+  })
+
+  test("lists the images a finished call returned, such as a screenshot", () => {
+    const tool = {
+      type: "tool",
+      id: "tool_screenshot",
+      name: "computer_get_window_state",
+      state: {
+        status: "completed",
+        input: {},
+        content: [
+          { type: "text", text: "window state" },
+          { type: "file", uri: "data:image/jpeg;base64,AAAA", mime: "image/jpeg" },
+          { type: "file", uri: "media:" + "a".repeat(64), mime: "image/PNG" },
+          { type: "file", uri: "data:application/pdf;base64,AAAA", mime: "application/pdf" },
+          { type: "file", uri: "data:image/svg+xml;base64,AAAA", mime: "image/svg+xml" },
+          { type: "file", uri: "https://example.com/a.png", mime: "image/png" },
+        ],
+      },
+      time,
+    } satisfies SessionMessageAssistantTool
+
+    expect(currentToolImages(tool)).toEqual([
+      { uri: "data:image/jpeg;base64,AAAA", mime: "image/jpeg" },
+      { uri: "media:" + "a".repeat(64), mime: "image/png" },
+    ])
+    expect(currentToolOutput(tool)).toBe("window state")
+  })
+
+  test("shows no images while a call runs, and only the latest few", () => {
+    const running = {
+      type: "tool",
+      id: "tool_running_screenshot",
+      name: "computer_zoom",
+      state: { status: "running", input: {}, metadata: {} },
+      time,
+    } satisfies SessionMessageAssistantTool
+    expect(currentToolImages(running)).toEqual([])
+
+    const many = {
+      type: "tool",
+      id: "tool_many",
+      name: "computer_zoom",
+      state: {
+        status: "completed",
+        input: {},
+        content: [
+          { type: "text", text: "shots" },
+          ...Array.from({ length: TOOL_IMAGE_LIMIT + 2 }, (_, index) => ({
+            type: "file" as const,
+            uri: `data:image/png;base64,${index}`,
+            mime: "image/png",
+          })),
+        ],
+      },
+      time,
+    } satisfies SessionMessageAssistantTool
+    const images = currentToolImages(many)
+    expect(images).toHaveLength(TOOL_IMAGE_LIMIT)
+    expect(images.at(-1)?.uri).toBe(`data:image/png;base64,${TOOL_IMAGE_LIMIT + 1}`)
   })
 })

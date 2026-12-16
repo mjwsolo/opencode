@@ -5,6 +5,7 @@ import {
   currentToolError,
   currentToolInput,
   currentToolMetadata,
+  currentToolImages,
   currentToolOutput,
 } from "../../message/current-tool-state"
 import type { TurnSources } from "../../sources/sources"
@@ -65,6 +66,7 @@ export function AssistantContent(props: {
             input={currentToolInput(tool())}
             metadata={currentToolMetadata(tool())}
             output={currentToolOutput(tool())}
+            images={currentToolImages(tool())}
             status={tool().state.status}
             error={currentToolError(tool())}
             stopped={toolStopped(tool())}

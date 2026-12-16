@@ -1974,3 +1974,32 @@
   color: var(--v2-text-text-muted);
   transition: none;
 }
+
+/* Images a call returned, such as a computer-use screenshot: thumbnails under the call, a tap opens the viewer. */
+[data-component="tool-images"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+  min-width: 0;
+
+  [data-slot="tool-image"] {
+    display: block;
+    padding: 0;
+    border: 0.5px solid var(--v2-border-border-base);
+    border-radius: 6px;
+    overflow: hidden;
+    background: none;
+    cursor: zoom-in;
+    max-width: 100%;
+  }
+
+  img {
+    display: block;
+    max-width: 100%;
+    max-height: 240px;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+  }
+}

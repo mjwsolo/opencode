@@ -1185,6 +1185,8 @@ export interface ToolProps {
   pendingFiles?: readonly string[]
   forceOpen?: boolean
   locked?: boolean
+  /** Images the call returned (a screenshot, say), shown as thumbnails under the call. */
+  images?: readonly { readonly uri: string; readonly mime: string }[]
 }
 
 type ToolComponent = Component<ToolProps>

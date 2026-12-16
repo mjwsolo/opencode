@@ -842,11 +842,18 @@ export function make(input: {
     }
     const result = await tryPort(PREFERRED_PORT).catch(() => tryPort(0))
     listeners = result.opened
-    bound = {
-      port: result.port,
-      addresses: chosen,
-      hosts: new Set(chosen.map((address) => `${address.host}:${result.port}`.toLowerCase())),
-    }
+    const hosts = new Set(chosen.map((address) => `${address.host}:${result.port}`.toLowerCase()))
+    bound = { port: result.port, addresses: chosen, hosts }
+    // This Mac's own Tailscale names (macbook.tailnet.ts.net and its short form) resolve only inside the owner's
+    // tailnet, to these same addresses, so a bookmark can use a name that survives address changes.
+    void Tailscale.rawStatus(false)
+      .then((status: any) => {
+        const full = String(status?.Self?.DNSName ?? "").replace(/\.$/, "").toLowerCase()
+        if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(full)) return
+        hosts.add(`${full}:${result.port}`)
+        hosts.add(`${full.split(".")[0]}:${result.port}`)
+      })
+      .catch(() => {})
   }
 
   const state = (problem?: State["problem"]): State => ({

@@ -105,6 +105,10 @@ function ComposerModelControl(props: {
   const mobile = createMediaQuery("(max-width: 767px)")
   const dialog = useDialog()
   const [localcode] = createResource(() => import("@/localcode/sheet").then((m) => m.localcodeAvailable()))
+  // No model on the Mac: open the model list once, so the first thing the owner sees is what to load.
+  void import("@/localcode/sheet").then(async ({ shouldOpenPicker, DialogLocalCode }) => {
+    if (await shouldOpenPicker()) dialog.show(() => <DialogLocalCode model={props.model} />, props.onClose)
+  })
 
   const open = (detail: number) => {
     if (!props.paid) return props.onUnpaidClick()

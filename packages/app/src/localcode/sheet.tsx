@@ -109,6 +109,20 @@ export function localcodeAvailable() {
   return available
 }
 
+let pickerShown = false
+/**
+ * True once per page load when the Mac has no model to talk to (nothing loaded, or the last one stopped), so the page
+ * opens the model list straight away instead of leaving the owner at a chat that cannot answer.
+ */
+export async function shouldOpenPicker() {
+  if (pickerShown || !(await localcodeAvailable())) return false
+  const st = await get<Status>("/status").catch(() => undefined)
+  if (!st || st.bench_running) return false
+  if (st.state !== "idle" && st.state !== "error") return false
+  pickerShown = true
+  return true
+}
+
 const gb = (value: number | null | undefined, digits = 1) => (value == null ? "-" : `${value.toFixed(digits)} GB`)
 const num = (value: number | null | undefined, digits: number) => (value == null ? "-" : value.toFixed(digits))
 const tooBig = (fit: string) => fit === "too_big" || fit === "too big"

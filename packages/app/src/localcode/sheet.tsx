@@ -6,7 +6,8 @@ import { Button } from "@opencode/ui/button"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { load } from "./load"
 import { hfDescription, hfRowName, hfTag, type HfResult } from "./hf"
-import { groupState, pickerSections } from "./picker"
+import { groupState, pickerSections, type PendingDownload } from "./picker"
+import { DownloadsList } from "./downloads"
 import type { ThinkingSetting } from "./thinking"
 import { friendlyError, httpError, UNREACHABLE } from "./errors"
 import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
@@ -31,6 +32,8 @@ type Status = {
     eta_s?: number | null
     detail?: string
   } | null
+  /** Every download started on the Mac that has not finished, running or paused (newer LocalCode only). */
+  downloads?: PendingDownload[]
 }
 type Group = {
   key: string
@@ -40,6 +43,7 @@ type Group = {
   loaded?: boolean
   installed_count?: number
   downloading?: boolean
+  paused?: boolean
   pct?: number | null
   vision?: "none" | "ready" | "download" | "included"
   vision_size_gb?: number
@@ -180,6 +184,16 @@ export function DialogLocalCode(props: {
   const [catalog, { refetch: refreshCatalog }] = load(() =>
     get<{ groups: Group[]; ram_gb: number }>("/catalog"),
   )
+  // Unfinished downloads; an older LocalCode reports only the one running.
+  const pending = (): PendingDownload[] => {
+    const st = status()
+    if (st?.downloads) return st.downloads
+    const dl = st?.download
+    if (dl?.state !== "downloading") return []
+    const left = dl.size_gb != null && dl.pct != null ? (dl.size_gb * (100 - dl.pct)) / 100 : null
+    return [{ key: "", filename: "", model: dl.model, display_name: dl.model, state: "downloading", running: true,
+      pct: dl.pct, left_gb: left, eta_s: dl.eta_s }]
+  }
   const [confirm, setConfirm] = createSignal<{ text: string; action: string; run: () => Promise<unknown> }>()
   const [waiting, setWaiting] = createSignal<string>()
   // The last version picked here, so a failed switch or download can be tried again in one tap.
@@ -210,11 +224,14 @@ export function DialogLocalCode(props: {
       st.state === "loading" ||
       st.bench_running ||
       st.download?.state === "downloading" ||
+      !!st.downloads?.some((d) => d.running) ||
       !!waiting()
     if (!busy) return
     void get<Status>("/status")
       .then((next) => {
-        const finished = st?.download?.state === "downloading" && next.download?.state !== "downloading"
+        const finished =
+          (st?.download?.state === "downloading" && next.download?.state !== "downloading") ||
+          (st?.downloads?.length ?? 0) !== (next.downloads?.length ?? 0)
         setStatus(next)
         if (finished) void refreshCatalog()
         followSwitch(next)
@@ -319,24 +336,28 @@ export function DialogLocalCode(props: {
           style={{ "overflow-y": "auto", "max-height": "calc(100dvh - 200px)", "overscroll-behavior": "contain" }}
         >
         <div data-component="localcode-sheet" class="flex flex-col gap-3 px-4 pb-4 text-[14px] leading-5">
-          <Show when={status()?.download?.state === "downloading" && status()?.download}>
-            {(dl) => (
-              <div class="flex items-center gap-3 rounded-[8px] bg-v2-background-bg-layer-02 px-3 py-2">
-                <span class="min-w-0 flex-1 truncate text-v2-text-text-base">
-                  Downloading {dl().model} · {progress(dl().pct, dl().eta_s)}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="small"
-                  onClick={() =>
-                    setConfirm({ text: `Stop downloading ${dl().model}?`, action: "Stop download", run: () => post("/cancel") })
-                  }
-                >
-                  Stop
-                </Button>
-              </div>
-            )}
-          </Show>
+          {/* Every unfinished download, running or paused, at the top: it survives a restart of LocalCode on the Mac
+              and a reload of this page, so a download is never lost. */}
+          <DownloadsList
+            downloads={pending()}
+            onStop={(d) =>
+              setConfirm({
+                text: `Stop downloading ${d.display_name}? What is downloaded so far is kept; Resume continues it.`,
+                action: "Stop download",
+                run: () => post("/cancel"),
+              })
+            }
+            onResume={(d) =>
+              void act(() => post("/select", { group: d.key, filename: d.filename, vision: true }).then(() => refreshCatalog()))
+            }
+            onRemove={(d) =>
+              setConfirm({
+                text: `Remove the unfinished download of ${d.display_name}? What is downloaded so far is deleted from your Mac.`,
+                action: "Remove",
+                run: () => post("/cancel", { filename: d.filename, remove: true }).then(() => refreshCatalog()),
+              })
+            }
+          />
 
           <Show when={confirm()}>
             {(ask) => (
@@ -390,7 +411,7 @@ export function DialogLocalCode(props: {
               </div>
             )}
           </Show>
-          <Show when={status()?.download?.state === "error" && status()?.download}>
+          <Show when={!status()?.downloads && status()?.download?.state === "error" && status()?.download}>
             {(dl) => (
               <div
                 data-slot="localcode-download-failed"

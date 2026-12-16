@@ -1,6 +1,7 @@
 // What went wrong, in words the owner can act on from a phone: what happened, then what to do. The Mac's model
 // manager answers in short internal phrases ("a model switch is already in progress"); the /remote proxy answers with
 // bare HTTP statuses; a phone that lost its connection only sees a failed fetch.
+import { downloadLine, type PendingDownload } from "./picker"
 
 export const UNREACHABLE =
   "Can't reach your Mac. Check that it is awake and connected (Tailscale on, same account), then try again."
@@ -60,6 +61,8 @@ export type ModelState = {
   detail?: string
   pct?: number | null
   bench_running?: boolean
+  /** Unfinished downloads (running or paused); they survive a restart of LocalCode on the Mac. */
+  downloads?: PendingDownload[]
 }
 
 export type Notice = { tone: "info" | "danger"; text: string; action?: "models" | "server" } | undefined
@@ -77,7 +80,10 @@ export function modelNotice(st: ModelState | undefined, opts: { unreachable?: bo
   if (!st) return undefined
   if (st.bench_running) return { tone: "info", text: "A benchmark is running on your Mac. Chat continues when it finishes." }
   const name = st.model || st.current || "the model"
-  if (st.state === "ready") return undefined
+  // A download running in the background: shown while the model chats too, so it is never out of sight.
+  const dl = st.downloads?.find((d) => d.running) ?? st.downloads?.[0]
+  const downloadText = dl ? `${dl.display_name}: ${downloadLine(dl)}` : ""
+  if (st.state === "ready") return dl?.running ? { tone: "info", text: downloadText, action: "models" } : undefined
   if (st.state === "loading") return { tone: "info", text: `Loading ${name} into memory…${seconds(opts.since, now)}` }
   if (st.state === "downloading")
     return { tone: "info", text: `Downloading ${name}${st.pct == null ? "…" : `, ${Math.round(st.pct)}%`}` }
@@ -85,5 +91,8 @@ export function modelNotice(st: ModelState | undefined, opts: { unreachable?: bo
     return { tone: "danger", text: friendlyError(st.detail || `${name} stopped.`), action: "models" }
   if (st.state === "stopped")
     return { tone: "danger", text: "The model server on your Mac is stopped. Start it to chat.", action: "server" }
+  if (dl?.running && st.state === "idle") return { tone: "info", text: `No model is loaded yet. ${downloadText}`, action: "models" }
+  if (dl && st.state === "idle")
+    return { tone: "danger", text: `No model is loaded on your Mac. ${downloadText}. Resume it in Models, or pick another.`, action: "models" }
   return { tone: "danger", text: "No model is loaded on your Mac. Pick one to start chatting.", action: "models" }
 }

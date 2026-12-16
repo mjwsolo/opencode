@@ -65,5 +65,19 @@ describe("errors on the phone say what happened and what to do", () => {
     })
     expect(modelNotice({ state: "stopped" })?.action).toBe("server")
     expect(modelNotice({ state: "ready", bench_running: true })?.text).toContain("benchmark")
+    // A download in the background stays in sight above the composer, and a paused one is not forgotten.
+    const dl = { key: "qwen", filename: "q.gguf", model: "q", display_name: "Qwen", pct: 30, left_gb: 3.9 }
+    expect(modelNotice({ state: "ready", downloads: [{ ...dl, state: "downloading", running: true }] })).toEqual({
+      tone: "info",
+      text: "Qwen: Downloading 30% · 3.9 GB left",
+      action: "models",
+    })
+    expect(modelNotice({ state: "ready", downloads: [{ ...dl, state: "paused" }] })).toBeUndefined()
+    expect(modelNotice({ state: "idle", downloads: [{ ...dl, state: "downloading", running: true }] })?.text).toBe(
+      "No model is loaded yet. Qwen: Downloading 30% · 3.9 GB left",
+    )
+    expect(modelNotice({ state: "idle", downloads: [{ ...dl, state: "paused" }] })?.text).toBe(
+      "No model is loaded on your Mac. Qwen: Paused at 30%. Resume it in Models, or pick another.",
+    )
   })
 })

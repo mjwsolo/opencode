@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { groupSection, groupState, pickerSections, type PickerGroup } from "./picker"
+import { downloadLine, groupSection, groupState, OFFLINE, pickerSections, type PendingDownload, type PickerGroup } from "./picker"
 
 const g = (key: string, extra: Partial<PickerGroup> = {}): PickerGroup => ({
   key,
@@ -39,5 +39,18 @@ describe("the phone's model list mirrors the Mac picker", () => {
     expect(groupState(g("c", { downloading: true }))).toBe("↓ …")
     expect(groupState(g("d", { community: true, installed_count: 2 }))).toBe("Community")
     expect(groupState(g("e", { community: true }))).toBe("")
+  })
+
+  test("unfinished downloads read as on the Mac: running with what is left, or paused", () => {
+    const d = (extra: Partial<PendingDownload>): PendingDownload => ({
+      key: "qwen", filename: "q.gguf", model: "q", display_name: "Qwen", state: "downloading", ...extra,
+    })
+    expect(downloadLine(d({ running: true, pct: 30.4, left_gb: 3.94 }))).toBe("Downloading 30% · 3.9 GB left")
+    expect(downloadLine(d({ running: true }))).toBe("Downloading …")
+    expect(downloadLine(d({ state: "paused", pct: 30 }))).toBe("Paused at 30%")
+    expect(downloadLine(d({ state: "paused", running: true, offline: true, detail: OFFLINE }))).toBe(
+      "Download paused: no internet. It resumes when the Mac is back online.",
+    )
+    expect(groupState(g("e", { paused: true, pct: 30 }))).toBe("Paused at 30%")
   })
 })

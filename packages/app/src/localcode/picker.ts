@@ -9,6 +9,8 @@ export type PickerGroup = {
   recommended: boolean
   installed_count?: number
   downloading?: boolean
+  /** An unfinished download of this model that is not running (stopped, failed, or waiting to resume). */
+  paused?: boolean
   pct?: number | null
   vision?: "none" | "ready" | "download" | "included"
   vision_size_gb?: number
@@ -29,10 +31,37 @@ export function groupSection(g: PickerGroup): Section {
 
 const pctLabel = (pct: number | null | undefined) => (pct != null ? `${Math.round(pct)}%` : "…")
 
+/** A download the user started that has not finished (/status and /catalog "downloads"): it survives a restart. */
+export type PendingDownload = {
+  key: string
+  filename: string
+  model: string
+  display_name: string
+  state: "downloading" | "paused" | string
+  running?: boolean
+  offline?: boolean
+  pct?: number | null
+  size_gb?: number | null
+  left_gb?: number | null
+  eta_s?: number | null
+  detail?: string
+}
+
+export const OFFLINE =
+  "Download paused: no internet. It resumes when the Mac is back online."
+
+/** One line for an unfinished download: "Downloading 30% · 3.9 GB left", "Paused at 30%", or why it waits. */
+export function downloadLine(d: PendingDownload) {
+  if (d.offline) return d.detail || OFFLINE
+  if (d.state === "downloading")
+    return `Downloading ${pctLabel(d.pct)}${d.left_gb != null ? ` · ${d.left_gb.toFixed(1)} GB left` : ""}`
+  return d.pct != null ? `Paused at ${Math.round(d.pct)}%` : "Paused"
+}
+
 /** The row's second line, as the Mac writes it: progress or (current), images, Recommended, Community on disk. */
 export function groupState(g: PickerGroup) {
   return [
-    g.downloading ? "↓ " + pctLabel(g.pct) : g.current ? "(current)" : "",
+    g.downloading ? "↓ " + pctLabel(g.pct) : g.paused ? `Paused at ${pctLabel(g.pct)}` : g.current ? "(current)" : "",
     g.vision === "download"
       ? "Images +" + (g.vision_size_gb ?? 0).toFixed(1) + " GB"
       : g.vision === "included" || g.vision === "ready"

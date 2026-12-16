@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show, type Accessor, type JSX } from "solid-js"
+import { LiveViewEntry } from "@/localcode/live-view-entry"
 import { Predicate } from "effect"
 import { abort } from "@opencode/util/abort"
 import { createAnimatedPresence } from "@/runtime/animated-presence"
@@ -610,6 +611,7 @@ function MessageTimelineView(
                   {(_id) => (
                     <>
                       {props.search}
+                      <LiveViewEntry />
                       <PluginSlot
                         at="session.header"
                         input={{

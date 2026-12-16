@@ -7,6 +7,7 @@ import http from "node:http"
 import type { AddressInfo, Socket } from "node:net"
 import os from "node:os"
 import path from "node:path"
+import { LiveView } from "./live-view"
 import { Tailscale } from "./tailscale"
 
 // LocalCode's phone access ("/remote"). Security model, layer by layer:
@@ -315,12 +316,23 @@ export function make(input: {
     readonly get: () => Promise<PhoneSettings>
     readonly set: (change: Partial<PhoneSettings>) => Promise<PhoneSettings>
   }
+  /** Tests only: one frame of the Mac's screen for Live view. */
+  readonly liveFrame?: () => Promise<LiveView.Frame>
 }) {
   const log = input.log ?? auditLog
   const withLock = input.lock ?? fileLock
   const isLocal = input.isLocal ?? ((address: string) => localAddresses().has(address))
   const now = input.now ?? Date.now
   const upstream = new URL(input.target)
+  const liveFrame =
+    input.liveFrame ??
+    LiveView.frames({
+      capture: () =>
+        LiveView.capture({
+          runDir:
+            process.env.LOCALCODE_AGENT_RUN_DIR || path.join(os.homedir(), ".local", "share", "localcode-agent", "run"),
+        }),
+    })
   let currentSession: string | undefined
   const store = input.store ?? deviceStore()
   const discover = input.discover ?? addresses
@@ -616,6 +628,12 @@ export function make(input: {
       if (device) track(device.id, req.socket)
       return settingsRoute(req, res, input.settings, readOnly)
     }
+    // Live view: one JPEG of the Mac's screen, read-only, behind Settings > Experimental features.
+    if (canonical === "/localcode/live/frame" && readOnly) {
+      req.resume()
+      if (device) track(device.id, req.socket)
+      return liveRoute(res)
+    }
     if (canonical === "/localcode" || canonical.startsWith("/localcode/")) {
       const path = controlRoute(canonical, method, query === -1 ? "" : raw.slice(query + 1))
       if (!path || !input.control) {
@@ -648,6 +666,37 @@ export function make(input: {
     forward.on("error", () => respond(res, 502, page("LocalCode is not responding", "")))
     res.on("close", () => forward.destroy())
     req.pipe(forward)
+  }
+
+  const liveRoute = (res: http.ServerResponse) => {
+    const fail = (status: number, error: string) => {
+      if (res.headersSent || res.destroyed) return
+      res.writeHead(status, {
+        ...SECURITY_HEADERS,
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "content-security-policy": "default-src 'none'",
+      })
+      res.end(JSON.stringify({ error }))
+    }
+    const experimental = input.settings ? input.settings.get().then((value) => value.experimental === true) : undefined
+    void Promise.resolve(experimental ?? false)
+      .catch(() => false)
+      .then(async (on) => {
+        if (!on) return fail(403, LiveView.OFF)
+        const frame = await liveFrame()
+        if ("error" in frame) return fail(503, frame.error)
+        if (res.headersSent || res.destroyed) return
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          "content-type": "image/jpeg",
+          "content-length": String(frame.jpeg.byteLength),
+          "cache-control": "no-store",
+          "content-security-policy": "default-src 'none'",
+        })
+        res.end(frame.jpeg)
+      })
+      .catch(() => fail(503, LiveView.FAILED))
   }
 
   const settingsRoute = (

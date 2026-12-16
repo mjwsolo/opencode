@@ -7,6 +7,7 @@ import os from "node:os"
 import path from "node:path"
 import { RemoteAccess } from "../src/services/remote-access"
 import { RemoteHost } from "../src/services/remote-host"
+import { LiveView } from "../src/services/live-view"
 
 // Audit log and sign-out file go to a throwaway folder, never the real one in HOME.
 process.env.LOCALCODE_AGENT_RUN_DIR = mkdtempSync(path.join(os.tmpdir(), "remote-access-test-"))
@@ -796,6 +797,63 @@ describe("the Mac's session switches from the phone", () => {
     })
     expect(ok.status).toBe(200)
     expect(stored).toEqual({ sandbox: false, sandbox_network: true, permissions: "autoaccept", disabled_skills: [], reasoning: "off", project_context: true, experimental: false })
+    expect(seen.some((call) => call.url?.startsWith("/localcode"))).toBe(false)
+  })
+})
+
+describe("Live view from the phone", () => {
+  let stored: RemoteAccess.PhoneSettings
+  let frame: LiveView.Frame
+  let captures = 0
+  beforeEach(async () => {
+    stored = { sandbox: true, sandbox_network: true, permissions: "prompt", disabled_skills: [], reasoning: "off", project_context: true, experimental: false }
+    frame = { jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xd9]) }
+    captures = 0
+    await remote.stop()
+    remote = RemoteAccess.make({
+      target: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`,
+      authorization: AUTH,
+      store: { load: () => saved, save: (list) => void (saved = [...list]) },
+      signOuts: { load: () => signedOut, save: (at) => ((signedOut = at), true) },
+      discover: () => [{ kind: "tailscale", host: "127.0.0.1" }],
+      verifyPeer: async () => peerOK,
+      tailscaleAvailable: () => true,
+      notify: () => {},
+      now: () => clock,
+      isLocal: () => localPeer,
+      lock: (fn) => fn(),
+      log: () => {},
+      settings: { get: async () => stored, set: async (change) => (stored = { ...stored, ...change }) },
+      liveFrame: async () => (captures++, frame),
+    })
+    base = `http://127.0.0.1:${(await remote.start()).port}`
+  })
+
+  test("a paired phone gets a JPEG only while Experimental features is on, and plain-English errors", async () => {
+    expect((await fetch(`${base}/localcode/live/frame`)).status).toBe(401)
+    const { cookie } = await pairDevice()
+    const off = await fetch(`${base}/localcode/live/frame`, { headers: { cookie } })
+    expect(off.status).toBe(403)
+    expect(await off.json()).toEqual({ error: LiveView.OFF })
+    expect(captures).toBe(0)
+
+    stored = { ...stored, experimental: true }
+    const on = await fetch(`${base}/localcode/live/frame`, { headers: { cookie } })
+    expect(on.status).toBe(200)
+    expect(on.headers.get("content-type")).toBe("image/jpeg")
+    expect(on.headers.get("cache-control")).toBe("no-store")
+    expect(Buffer.from(await on.arrayBuffer())).toEqual(Buffer.from([0xff, 0xd8, 0xff, 0xd9]))
+
+    frame = { error: LiveView.NO_PERMISSION }
+    const failed = await fetch(`${base}/localcode/live/frame`, { headers: { cookie } })
+    expect(failed.status).toBe(503)
+    expect(await failed.json()).toEqual({ error: LiveView.NO_PERMISSION })
+
+    // Read-only: no other method, and never forwarded to the agent's server or the model manager.
+    const post = await fetch(`${base}/localcode/live/frame`, { method: "POST", headers: { cookie, origin: base } })
+    expect(post.status).toBe(404)
+    const cross = await fetch(`${base}/localcode/live/frame`, { headers: { cookie, "sec-fetch-site": "cross-site" } })
+    expect(cross.status).toBe(403)
     expect(seen.some((call) => call.url?.startsWith("/localcode"))).toBe(false)
   })
 })

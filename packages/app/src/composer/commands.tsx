@@ -12,6 +12,8 @@ import { toaster } from "@opencode/ui/toast"
 import { createConfigReloadState, transitionConfigReload, type ConfigReloadEvent } from "@/composer/reload-machine"
 import { createEffect, createResource, untrack } from "solid-js"
 import { isThinking, levelToApply, setThinkingSetting, thinkingLevel, thinkingSetting } from "@/localcode/thinking"
+import { useSettingsDialog } from "@/settings/command"
+import { PHONE_MENU } from "@/localcode/menu"
 
 const withCategory = (category: string) => {
   return (option: Omit<CommandOption, "category">): CommandOption => ({
@@ -28,6 +30,7 @@ export const useComposerCommands = (input: { model?: ModelSelection } = {}) => {
   const workspace = useWorkspaceLocation()
   const { params } = useSessionLayout()
   const sdk = useServerSDK()
+  const openSettings = useSettingsDialog()
   const model = input.model ?? local.model
   const modelCommand = withCategory(language.t("command.category.model"))
   const agentCommand = withCategory(language.t("command.category.agent"))
@@ -161,7 +164,16 @@ export const useComposerCommands = (input: { model?: ModelSelection } = {}) => {
       title: "Change folder",
       description: "Move this chat to another folder on the Mac",
       slash: "cd",
-      onSelect: () =>
+      // As on the Mac, `/cd <folder>` moves the chat at once; `/cd` alone opens the screen to type one.
+      slashArguments: true,
+      onSelect: (_source, folder) => {
+        const directory = folder?.trim()
+        if (directory && params.id)
+          return void sdk.api.session
+            .move({ sessionID: params.id, directory })
+            .catch((cause: unknown) =>
+              showToast({ variant: "error", title: "Failed to change directory", description: formatServerError(cause, language.t) }),
+            )
         void import("@/localcode/cd").then(({ DialogCd }) =>
           dialog.show(() => (
             <DialogCd
@@ -173,7 +185,8 @@ export const useComposerCommands = (input: { model?: ModelSelection } = {}) => {
               }
             />
           )),
-        ),
+        )
+      },
     }),
     modelCommand({
       id: "localcode.server",
@@ -206,6 +219,70 @@ export const useComposerCommands = (input: { model?: ModelSelection } = {}) => {
       slash: "bench",
       disabled: !localcode(),
       onSelect: () => openLocalCode("bench"),
+    }),
+    // /settings and /permissions, as on the Mac: Settings holds LocalCode's rows (thinking, permissions, sandbox,
+    // project context, experimental features); /permissions is its Ask or Auto accept choice on its own.
+    serverCommand({
+      id: "localcode.settings",
+      title: "Open settings",
+      description: "Thinking, permissions, sandbox, project context",
+      slash: "settings",
+      onSelect: () => openSettings(),
+    }),
+    serverCommand({
+      id: "localcode.permissions",
+      title: "Permission preferences",
+      description: "Ask, or auto accept routine project requests",
+      slash: "permissions",
+      disabled: !localcode(),
+      onSelect: () =>
+        void import("@/localcode/permissions").then(({ DialogPermissions }) => dialog.show(() => <DialogPermissions />)),
+    }),
+    // /resume (the Mac's /sessions): the chats on the Mac, most recent first.
+    serverCommand({
+      id: "localcode.resume",
+      title: "Switch session",
+      description: "Open another chat",
+      slash: "resume",
+      onSelect: () =>
+        void import("@/shell/commands/session-search").then(({ DialogSessionSearch }) =>
+          dialog.show(() => <DialogSessionSearch />),
+        ),
+    }),
+    // On the Mac, Settings > Project context: LOCALCODE.md, the instructions the agent reads in this project.
+    serverCommand({
+      id: "localcode.project-context",
+      title: "Edit project context",
+      description: "LOCALCODE.md: instructions the agent reads in this project",
+      slash: "project-context",
+      disabled: !localcode(),
+      onSelect: () =>
+        void import("@/localcode/project-context").then(({ DialogProjectContext, projectContextApi }) =>
+          dialog.show(() => (
+            <DialogProjectContext
+              directory={workspace().directory}
+              api={projectContextApi(sdk.api as Parameters<typeof projectContextApi>[0])}
+            />
+          )),
+        ),
+    }),
+    // The Mac's help is its keys; the phone's is what each / command does, and what works only on the Mac.
+    serverCommand({
+      id: "localcode.help",
+      title: "Help",
+      description: "What each command does",
+      slash: "help",
+      onSelect: () =>
+        void import("@/localcode/help").then(({ DialogHelp }) =>
+          dialog.show(() => (
+            <DialogHelp
+              commands={command.options
+                .filter((item) => !item.disabled && item.slash && PHONE_MENU.has(item.slash))
+                .map((item) => ({ slash: item.slash!, title: item.title, description: item.description }))}
+              macOnly={["exit", "remote", "speak", "terminal"].map((name) => `/${name}`)}
+            />
+          )),
+        ),
     }),
     serverCommand({
       id: "config.reload",

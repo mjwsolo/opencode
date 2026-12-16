@@ -486,6 +486,25 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       slash: "new",
       onSelect: (source) => command.trigger("tab.new", source),
     }),
+    // As on the Mac: `/rename <name>` names the chat; `/rename` alone names it from the chat.
+    sessionCommand({
+      id: "session.rename",
+      title: "Rename session",
+      description: "Type the new name after /rename, or leave it empty to name it from the chat",
+      slash: "rename",
+      slashArguments: true,
+      disabled: !actions.session.identity.params.id,
+      onSelect: (_source, input) => {
+        const sessionID = actions.session.identity.params.id
+
+        if (!sessionID) return
+        void serverSDK.api.session
+          .update({ sessionID, title: input?.trim() ?? "" })
+          .catch((cause: unknown) =>
+            showToast({ title: language.t("common.requestFailed"), description: formatServerError(cause, language.t) }),
+          )
+      },
+    }),
     sessionCommand({
       id: "session.undo",
       title: language.t("command.session.undo"),

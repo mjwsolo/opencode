@@ -1,4 +1,5 @@
 import type { SessionMessageAssistantTool } from "@opencode/client/promise"
+import { ToolImages } from "./tool-images"
 import { AnimatedNumber } from "@opencode/ui/animated-number"
 import { Badge } from "@opencode/ui/badge"
 import { type UiI18n, useI18n } from "@opencode/ui/context/i18n"
@@ -68,6 +69,7 @@ export function ContextGroup(props: {
   const workOnly = createMemo(() => events().length > 0 && props.parts.every((part) => part.type === "event"))
 
   const activity = createMemo(() => activityLabel(tools(), events(), i18n))
+  const closedImages = createMemo(() => tools().flatMap((tool) => currentToolImages(tool)).slice(-4))
 
   const label = createMemo(() => {
     const value = activity()
@@ -312,6 +314,10 @@ export function ContextGroup(props: {
               </Index>
             </div>
           </BasicTool>
+          {/* Screenshots stay visible while the group is closed: they are what the user asked to see. */}
+          <Show when={!props.open && closedImages().length ? closedImages() : undefined}>
+            {(images) => <ToolImages images={images()} onLoad={props.onSizeChange} />}
+          </Show>
         </div>
       </Show>
     </Show>

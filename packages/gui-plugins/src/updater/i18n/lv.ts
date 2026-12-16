@@ -7,7 +7,7 @@ export default {
   "action.download": "Lejupielādēt OpenCode",
   "action.installing": "Instalē…",
   "toast.latest.title": "Jums ir jaunākā versija",
-  "toast.latest.description": "Jūs izmantojat jaunāko OpenCode versiju.",
+  "toast.latest.description": "Jūs izmantojat jaunāko LocalCode versiju.",
   "migration.title": "Pāriet no Beta uz stabilo versiju",
   "migration.description":
     "Pagaidām OpenCode Beta tiek pārcelta uz OpenCode Stable. Lejupielādējiet versiju {{version}} un pēc tam instalējiet OpenCode no diska attēla, lai turpinātu saņemt atjauninājumus.",

@@ -7,7 +7,7 @@ export default {
   "action.download": "OpenCodeをダウンロード",
   "action.installing": "インストール中…",
   "toast.latest.title": "最新です",
-  "toast.latest.description": "OpenCode は最新バージョンです。",
+  "toast.latest.description": "LocalCode は最新バージョンです。",
   "migration.title": "ベータ版から安定版へ移行",
   "migration.description":
     "現在、OpenCode BetaはOpenCode安定版へ移行中です。更新を引き続き受け取るには、バージョン{{version}}をダウンロードし、ディスクイメージからOpenCodeをインストールしてください。",

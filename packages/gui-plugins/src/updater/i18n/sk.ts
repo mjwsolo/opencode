@@ -7,7 +7,7 @@ export default {
   "action.download": "Stiahnuť OpenCode",
   "action.installing": "Inštalujem…",
   "toast.latest.title": "Všetko je aktuálne",
-  "toast.latest.description": "Používate najnovšiu verziu OpenCode.",
+  "toast.latest.description": "Používate najnovšiu verziu LocalCode.",
   "migration.title": "Prejsť z Beta na Stable",
   "migration.description":
     "OpenCode Beta zatiaľ prechádza na OpenCode Stable. Stiahnite verziu {{version}} a potom nainštalujte OpenCode z obrazu disku, aby ste mohli naďalej dostávať aktualizácie.",

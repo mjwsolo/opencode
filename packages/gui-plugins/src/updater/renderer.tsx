@@ -134,7 +134,9 @@ function whatsNew(ctx: SetupContext<typeof definition>) {
   const start = initWhatsNew({
     version: ctx.app.version,
     previousVersion: seen.value.version,
-    enabled: ctx.stores.releaseNotes.value.enabled,
+    // LocalCode: never load What's New. Its notes came from opencode.ai after every update, unasked, and describe
+    // OpenCode's releases, not LocalCode's. Each new version is only remembered.
+    enabled: false,
   })
 
   let whatsNewState = start.state

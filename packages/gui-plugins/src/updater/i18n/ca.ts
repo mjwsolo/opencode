@@ -7,7 +7,7 @@ export default {
   "action.download": "Baixa l’OpenCode",
   "action.installing": "S'està instal·lant…",
   "toast.latest.title": "Estàs al dia",
-  "toast.latest.description": "Esteu executant la darrera versió de OpenCode.",
+  "toast.latest.description": "Esteu executant la darrera versió de LocalCode.",
   "migration.title": "Passa de Beta a Estable",
   "migration.description":
     "De moment, OpenCode Beta passa a OpenCode Estable. Baixeu la versió {{version}} i instal·leu l’OpenCode des de la imatge de disc per continuar rebent actualitzacions.",

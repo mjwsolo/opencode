@@ -7,7 +7,7 @@ export default {
   "action.download": "Λήψη του OpenCode",
   "action.installing": "Εγκατάσταση…",
   "toast.latest.title": "Είστε ενημερωμένοι",
-  "toast.latest.description": "Εκτελείτε την πιο πρόσφατη έκδοση του OpenCode.",
+  "toast.latest.description": "Εκτελείτε την πιο πρόσφατη έκδοση του LocalCode.",
   "migration.title": "Μετάβαση από Beta σε Σταθερή",
   "migration.description":
     "Προς το παρόν, το OpenCode Beta μεταφέρεται στο OpenCode Stable. Κάντε λήψη της έκδοσης {{version}} και, στη συνέχεια, εγκαταστήστε το OpenCode από το είδωλο δίσκου για να συνεχίσετε να λαμβάνετε ενημερώσεις.",

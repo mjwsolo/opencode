@@ -7,7 +7,7 @@ export default {
   "action.download": "ទាញយក OpenCode",
   "action.installing": "កំពុងដំឡើង…",
   "toast.latest.title": "អ្នកទាន់សម័យហើយ។",
-  "toast.latest.description": "អ្នកកំពុងដំណើរការកំណែចុងក្រោយបំផុតនៃ OpenCode ។",
+  "toast.latest.description": "អ្នកកំពុងដំណើរការកំណែចុងក្រោយបំផុតនៃ LocalCode ។",
   "migration.title": "ផ្លាស់ប្តូរពី Beta ទៅ Stable",
   "migration.description":
     "សម្រាប់ពេលនេះ OpenCode Beta កំពុងផ្លាស់ប្តូរទៅ OpenCode Stable។ ទាញយកកំណែ {{version}} បន្ទាប់មកដំឡើង OpenCode ពីរូបភាពថាស ដើម្បីបន្តទទួលបានបច្ចុប្បន្នភាព។",

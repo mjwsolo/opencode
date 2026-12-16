@@ -7,7 +7,7 @@ export default {
   "action.download": "Descarcă OpenCode",
   "action.installing": "Se instalează…",
   "toast.latest.title": "Ești la zi",
-  "toast.latest.description": "Folosești cea mai recentă versiune OpenCode.",
+  "toast.latest.description": "Folosești cea mai recentă versiune LocalCode.",
   "migration.title": "Treci de la Beta la Stabil",
   "migration.description":
     "Deocamdată, OpenCode Beta trece la OpenCode Stabil. Descarcă versiunea {{version}}, apoi instalează OpenCode din imaginea de disc pentru a continua să primești actualizări.",

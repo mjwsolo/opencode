@@ -7,7 +7,7 @@ export default {
   "action.download": "Laadi OpenCode alla",
   "action.installing": "Installimine…",
   "toast.latest.title": "Oled kursis",
-  "toast.latest.description": "Kasutate rakenduse OpenCode uusimat versiooni.",
+  "toast.latest.description": "Kasutate rakenduse LocalCode uusimat versiooni.",
   "migration.title": "Liigu beetaversioonilt stabiilsele versioonile",
   "migration.description":
     "Praegu liigub OpenCode Beta versioonile OpenCode Stable. Laadi alla versioon {{version}} ja installi OpenCode kettatõmmiselt, et jätkata uuenduste saamist.",

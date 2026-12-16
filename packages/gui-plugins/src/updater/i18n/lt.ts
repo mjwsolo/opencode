@@ -7,7 +7,7 @@ export default {
   "action.download": "Atsisiųsti „OpenCode“",
   "action.installing": "Diegiama…",
   "toast.latest.title": "Jūs esate atnaujintas",
-  "toast.latest.description": "Naudojate naujausią OpenCode versiją.",
+  "toast.latest.description": "Naudojate naujausią LocalCode versiją.",
   "migration.title": "Pereiti iš beta į stabilią versiją",
   "migration.description":
     "Kol kas „OpenCode Beta“ perkeliama į „OpenCode Stable“. Atsisiųskite {{version}} versiją, tada įdiekite „OpenCode“ iš disko atvaizdžio, kad ir toliau gautumėte naujinimus.",

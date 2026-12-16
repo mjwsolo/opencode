@@ -7,7 +7,7 @@ export default {
   "action.download": "OpenCode 다운로드",
   "action.installing": "설치 중…",
   "toast.latest.title": "최신 상태입니다",
-  "toast.latest.description": "현재 최신 버전의 OpenCode를 사용 중입니다.",
+  "toast.latest.description": "현재 최신 버전의 LocalCode를 사용 중입니다.",
   "migration.title": "베타에서 안정 버전으로 이동",
   "migration.description":
     "현재 OpenCode Beta가 OpenCode 안정 버전으로 이동 중입니다. 계속 업데이트를 받으려면 {{version}} 버전을 다운로드한 다음 디스크 이미지에서 OpenCode를 설치하세요.",

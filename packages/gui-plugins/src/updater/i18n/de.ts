@@ -6,8 +6,8 @@ export default {
   "action.installRestart": "Installieren und neu starten",
   "action.download": "OpenCode herunterladen",
   "action.installing": "Wird installiert…",
-  "toast.latest.title": "OpenCode ist auf dem neuesten Stand",
-  "toast.latest.description": "Die aktuelle Version von OpenCode wird verwendet.",
+  "toast.latest.title": "LocalCode ist auf dem neuesten Stand",
+  "toast.latest.description": "Die aktuelle Version von LocalCode wird verwendet.",
   "migration.title": "Von Beta zu Stabil wechseln",
   "migration.description":
     "OpenCode Beta wird vorerst zu OpenCode Stabil verschoben. Laden Sie Version {{version}} herunter und installieren Sie OpenCode anschließend über das Disk-Image, um weiterhin Updates zu erhalten.",

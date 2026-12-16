@@ -7,7 +7,7 @@ export default {
   "action.download": "OpenCode татах",
   "action.installing": "Суулгаж байна…",
   "toast.latest.title": "Та шинэчлэгдсэн байна",
-  "toast.latest.description": "Та OpenCode-н хамгийн сүүлийн хувилбарыг ажиллуулж байна.",
+  "toast.latest.description": "Та LocalCode-н хамгийн сүүлийн хувилбарыг ажиллуулж байна.",
   "migration.title": "Beta хувилбараас Stable хувилбар руу шилжих",
   "migration.description":
     "Одоогоор OpenCode Beta нь OpenCode Stable руу шилжиж байна. Шинэчлэлтүүдийг үргэлжлүүлэн авахын тулд {{version}} хувилбарыг татаж аваад OpenCode-ийг дискний дүрсээс суулгана уу.",

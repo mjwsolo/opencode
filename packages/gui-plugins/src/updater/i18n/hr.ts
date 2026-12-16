@@ -7,7 +7,7 @@ export default {
   "action.download": "Preuzmi OpenCode",
   "action.installing": "Instaliranje…",
   "toast.latest.title": "U toku ste",
-  "toast.latest.description": "Imate najnoviju verziju OpenCode.",
+  "toast.latest.description": "Imate najnoviju verziju LocalCode.",
   "migration.title": "Prijelaz s Beta na Stable",
   "migration.description":
     "OpenCode Beta zasad prelazi na OpenCode Stable. Preuzmite verziju {{version}}, a zatim instalirajte OpenCode iz slike diska kako biste nastavili primati ažuriranja.",

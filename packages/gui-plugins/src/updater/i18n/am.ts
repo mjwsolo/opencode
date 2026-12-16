@@ -7,7 +7,7 @@ export default {
   "action.download": "OpenCodeን አውርድ",
   "action.installing": "በመጫን ላይ…",
   "toast.latest.title": "ዘመኑን ጠብቀዋል",
-  "toast.latest.description": "የቅርብ ጊዜውን የOpenCode እትም እያሄዱ ነው።",
+  "toast.latest.description": "የቅርብ ጊዜውን የLocalCode እትም እያሄዱ ነው።",
   "migration.title": "ከBeta ወደ Stable ይዛወሩ",
   "migration.description":
     "ለጊዜው OpenCode Beta ወደ OpenCode Stable እየተዛወረ ነው። ዝማኔዎችን መቀበልዎን ለመቀጠል ስሪት {{version}}ን ያውርዱ፣ ከዚያ OpenCodeን ከዲስክ ምስሉ ይጫኑ።",

@@ -7,7 +7,7 @@ export default {
   "action.download": "تنزيل OpenCode",
   "action.installing": "جارٍ التثبيت…",
   "toast.latest.title": "لديك أحدث إصدار",
-  "toast.latest.description": "أنت تستخدم أحدث إصدار من OpenCode.",
+  "toast.latest.description": "أنت تستخدم أحدث إصدار من LocalCode.",
   "migration.title": "الانتقال من الإصدار التجريبي إلى المستقر",
   "migration.description":
     "ينتقل OpenCode Beta حاليًا إلى OpenCode Stable. نزّل الإصدار ⁨{{version}}⁩، ثم ثبّت OpenCode من صورة القرص للاستمرار في تلقي التحديثات.",

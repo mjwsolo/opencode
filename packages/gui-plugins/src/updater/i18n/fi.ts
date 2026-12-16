@@ -7,7 +7,7 @@ export default {
   "action.download": "Lataa OpenCode",
   "action.installing": "Asennetaan…",
   "toast.latest.title": "Olet ajan tasalla",
-  "toast.latest.description": "Käytät OpenCoden uusinta versiota.",
+  "toast.latest.description": "Käytät LocalCoden uusinta versiota.",
   "migration.title": "Siirry Betasta vakaaseen versioon",
   "migration.description":
     "OpenCode Beta siirtyy toistaiseksi OpenCode Stableen. Lataa versio {{version}} ja asenna sitten OpenCode levykuvasta, jotta saat jatkossakin päivityksiä.",

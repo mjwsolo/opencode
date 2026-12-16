@@ -7,7 +7,7 @@ export default {
   "action.download": "OpenCode letöltése",
   "action.installing": "Telepítés…",
   "toast.latest.title": "Ön naprakész",
-  "toast.latest.description": "Ön a OpenCode legújabb verzióját futtatja.",
+  "toast.latest.description": "Ön a LocalCode legújabb verzióját futtatja.",
   "migration.title": "Váltás a Bétáról a Stabil verzióra",
   "migration.description":
     "Az OpenCode Beta egyelőre átkerül az OpenCode Stable verzióba. Töltse le a(z) {{version}} verziót, majd telepítse az OpenCode-ot a lemezképből a frissítések további fogadásához.",

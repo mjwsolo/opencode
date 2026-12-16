@@ -7,7 +7,7 @@ export default {
   "action.download": "OpenCode ޑައުންލޯޑް ކުރަން",
   "action.installing": "އިންސްޓޯލް ކުރަމުން…",
   "toast.latest.title": "ޔޫ އާ އަޕް ޓު ޑޭޓް",
-  "toast.latest.description": "ތިޔަ ހިންގަނީ OpenCode ގެ އެންމެ ފަހުގެ ވަރޝަން އެވެ.",
+  "toast.latest.description": "ތިޔަ ހިންގަނީ LocalCode ގެ އެންމެ ފަހުގެ ވަރޝަން އެވެ.",
   "migration.title": "ބީޓާއިން ސްޓޭބަލްއަށް ބަދަލުވާ",
   "migration.description":
     "މިހާރު OpenCode Beta، OpenCode Stable އަށް ބަދަލުވަމުން ދެއެވެ۔ ⁨{{version}}⁩ ވަރޝަން ޑައުންލޯޑްކޮށް، އަޕްޑޭޓް ލިބެމުން ގެންދިއުމަށް ޑިސްކް އިމޭޖުން OpenCode އިންސްޓޯލް ކުރައްވާ۔",

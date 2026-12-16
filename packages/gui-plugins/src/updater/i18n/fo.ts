@@ -7,7 +7,7 @@ export default {
   "action.download": "Tak OpenCode niður",
   "action.installing": "Seta upp…",
   "toast.latest.title": "Tú ert dagførdur",
-  "toast.latest.description": "Tú koyrir nýggjastu útgávuna av OpenCode.",
+  "toast.latest.description": "Tú koyrir nýggjastu útgávuna av LocalCode.",
   "migration.title": "Far úr Beta í Støðugt",
   "migration.description":
     "Í løtuni verður OpenCode Beta flutt til OpenCode Stable. Tak útgávu {{version}} niður og legg síðani OpenCode inn úr diskmyndini fyri framhaldandi at fáa dagføringar.",

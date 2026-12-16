@@ -7,7 +7,7 @@ export default {
   "action.download": "OpenCode’u indir",
   "action.installing": "Kuruluyor…",
   "toast.latest.title": "Güncelsiniz",
-  "toast.latest.description": "OpenCode'un en son sürümünü kullanıyorsunuz.",
+  "toast.latest.description": "LocalCode'un en son sürümünü kullanıyorsunuz.",
   "migration.title": "Beta’dan Kararlı’ya geç",
   "migration.description":
     "OpenCode Beta şimdilik OpenCode Stable’a taşınıyor. Güncellemeleri almaya devam etmek için {{version}} sürümünü indirin, ardından OpenCode’u disk görüntüsünden yükleyin.",

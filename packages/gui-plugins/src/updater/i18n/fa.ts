@@ -7,7 +7,7 @@ export default {
   "action.download": "دانلود OpenCode",
   "action.installing": "در حال نصب…",
   "toast.latest.title": "شما به روز هستید",
-  "toast.latest.description": "شما آخرین نسخه OpenCode را اجرا می کنید.",
+  "toast.latest.description": "شما آخرین نسخه LocalCode را اجرا می کنید.",
   "migration.title": "انتقال از بتا به پایدار",
   "migration.description":
     "در حال حاضر OpenCode Beta به OpenCode Stable منتقل می‌شود. نسخهٔ ⁨{{version}}⁩ را دانلود کنید، سپس برای ادامهٔ دریافت به‌روزرسانی‌ها OpenCode را از تصویر دیسک نصب کنید.",

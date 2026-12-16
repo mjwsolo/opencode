@@ -7,7 +7,7 @@ export default {
   "action.download": "Hämta OpenCode",
   "action.installing": "Installerar…",
   "toast.latest.title": "Du är uppdaterad",
-  "toast.latest.description": "Du kör den senaste versionen av OpenCode.",
+  "toast.latest.description": "Du kör den senaste versionen av LocalCode.",
   "migration.title": "Byt från Beta till Stabil",
   "migration.description":
     "OpenCode Beta flyttas tills vidare till OpenCode Stabil. Hämta version {{version}} och installera sedan OpenCode från skivavbildningen för att fortsätta få uppdateringar.",

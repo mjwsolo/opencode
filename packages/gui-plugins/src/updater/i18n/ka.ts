@@ -7,7 +7,7 @@ export default {
   "action.download": "OpenCode-ის ჩამოტვირთვა",
   "action.installing": "ინსტალაცია…",
   "toast.latest.title": "თქვენ განახლებული ხართ",
-  "toast.latest.description": "თქვენ იყენებთ OpenCode-ის უახლეს ვერსიას.",
+  "toast.latest.description": "თქვენ იყენებთ LocalCode-ის უახლეს ვერსიას.",
   "migration.title": "Beta-დან Stable-ზე გადასვლა",
   "migration.description":
     "ამჟამად OpenCode Beta გადადის OpenCode Stable-ზე. ჩამოტვირთეთ ვერსია {{version}}, შემდეგ დააინსტალირეთ OpenCode დისკის ასლიდან, რათა განახლებების მიღება განაგრძოთ.",

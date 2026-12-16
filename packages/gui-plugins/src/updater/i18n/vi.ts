@@ -7,7 +7,7 @@ export default {
   "action.download": "Tải OpenCode xuống",
   "action.installing": "Đang cài đặt…",
   "toast.latest.title": "Đã cập nhật",
-  "toast.latest.description": "Bạn đang chạy phiên bản mới nhất của OpenCode.",
+  "toast.latest.description": "Bạn đang chạy phiên bản mới nhất của LocalCode.",
   "migration.title": "Chuyển từ Beta sang bản ổn định",
   "migration.description":
     "Hiện tại, OpenCode Beta đang chuyển sang OpenCode ổn định. Hãy tải phiên bản {{version}} xuống, sau đó cài đặt OpenCode từ ảnh đĩa để tiếp tục nhận bản cập nhật.",

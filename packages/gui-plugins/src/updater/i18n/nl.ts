@@ -6,8 +6,8 @@ export default {
   "action.installRestart": "Installeren en opnieuw opstarten",
   "action.download": "OpenCode downloaden",
   "action.installing": "Installeren…",
-  "toast.latest.title": "OpenCode is bijgewerkt",
-  "toast.latest.description": "Je gebruikt de nieuwste versie van OpenCode.",
+  "toast.latest.title": "LocalCode is bijgewerkt",
+  "toast.latest.description": "Je gebruikt de nieuwste versie van LocalCode.",
   "migration.title": "Van Beta naar Stabiel overstappen",
   "migration.description":
     "OpenCode Beta gaat voorlopig over naar OpenCode Stabiel. Download versie {{version}} en installeer OpenCode daarna vanaf de schijfkopie om updates te blijven ontvangen.",

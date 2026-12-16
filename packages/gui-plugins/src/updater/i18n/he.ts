@@ -7,7 +7,7 @@ export default {
   "action.download": "הורדת OpenCode",
   "action.installing": "מתקין…",
   "toast.latest.title": "אתה מעודכן",
-  "toast.latest.description": "אתה מפעיל את הגרסה האחרונה של OpenCode.",
+  "toast.latest.description": "אתה מפעיל את הגרסה האחרונה של LocalCode.",
   "migration.title": "מעבר מבטא לגרסה יציבה",
   "migration.description":
     "בשלב זה OpenCode Beta עובר ל-OpenCode Stable. יש להוריד את גרסה ⁨{{version}}⁩ ולאחר מכן להתקין את OpenCode מתמונת הדיסק כדי להמשיך לקבל עדכונים.",

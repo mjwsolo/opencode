@@ -9,7 +9,7 @@ export default {
   "action.reload": "Reload to update",
   "action.reloading": "Reloading…",
   "toast.latest.title": "You're up to date",
-  "toast.latest.description": "You're running the latest version of OpenCode.",
+  "toast.latest.description": "You're running the latest version of LocalCode.",
   "migration.title": "Move from Beta to Stable",
   "migration.description":
     "For now, OpenCode Beta is moving to OpenCode Stable. Download version {{version}}, then install OpenCode from the disk image to continue receiving updates.",
@@ -28,7 +28,7 @@ export default {
   "dialog.restart": "Restart",
   "dialog.later": "Later",
   "web.ready.title": "Update ready",
-  "web.ready.message": "A new version of OpenCode is ready. Reload to use it in every open window.",
+  "web.ready.message": "A new version of LocalCode is ready. Reload to use it in every open window.",
   "web.reload": "Reload",
   "web.reset.title": "Reload from server",
   "web.reset.description": "Clear the saved copy of the app and load the server's current version",

@@ -478,6 +478,15 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
       description: "Reload configuration",
       globalFlags: ServerFlags,
     }),
+    Spec.make("host", {
+      description: "Share LocalCode with your own phone or laptop over Tailscale, without a terminal (runs until stopped)",
+      params: {
+        dir: Flag.String("dir").pipe(
+          Flag.withDescription("Folder the agent works in (default: the current folder)"),
+          Flag.optional,
+        ),
+      },
+    }),
     Spec.make("serve", {
       description: "Start the v2 API and web server",
       params: {

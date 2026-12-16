@@ -17,6 +17,7 @@ import { findSession } from "../../session-target"
 import { errorMessage } from "../../util/error"
 import { RemoteAccess } from "../../services/remote-access"
 import { Tailscale } from "../../services/tailscale"
+import { RemoteHost } from "../../services/remote-host"
 
 export default Runtime.handler(Commands, (input) =>
   Effect.gen(function* () {
@@ -86,21 +87,12 @@ export default Runtime.handler(Commands, (input) =>
               target: server.endpoint.url,
               authorization: RemoteAccess.basicAuthorization(server.endpoint.auth),
               // The launcher's model manager on loopback, so the phone can switch models, add vision and benchmark.
-              control: localControl(),
+              control: RemoteHost.localControl(),
               // /permissions and /skills switches, through the same settings file the Mac's dialogs write.
-              settings: {
-                get: () => runPromise(config.get()).then(phoneSettings),
-                set: (change) =>
-                  runPromise(
-                    config.update((draft) => {
-                      const session = ((draft as any).session ??= {})
-                      for (const [key, value] of Object.entries(change)) {
-                        if (key === "disabled_skills" && Array.isArray(value) && value.length === 0) delete session[key]
-                        else session[key] = value
-                      }
-                    }),
-                  ).then(phoneSettings),
-              },
+              settings: RemoteHost.settingsAccess({
+                get: () => runPromise(config.get()),
+                update: (update) => runPromise(config.update(update)),
+              }),
             }),
             // Tailscale setup from inside /remote, so the owner never leaves LocalCode on the Mac.
             tailscale: {
@@ -194,21 +186,4 @@ export default Runtime.handler(Commands, (input) =>
 function displayVersion() {
   const installed = process.env.LOCALCODE_VERSION ?? ""
   return /^\d+\.\d+\.\d+((a|b|rc)\d+)?$/.test(installed) ? installed : OPENCODE_VERSION
-}
-
-function localControl() {
-  const url = process.env.LOCALCODE_CONTROL_URL ?? ""
-  const token = process.env.LOCALCODE_CONTROL_TOKEN ?? ""
-  if (!token || !/^http:\/\/127\.0\.0\.1:\d{1,5}\/?$/.test(url)) return undefined
-  return { url, token }
-}
-
-function phoneSettings(info: any): RemoteAccess.PhoneSettings {
-  const session = info?.session ?? {}
-  return {
-    sandbox: session.sandbox !== false,
-    sandbox_network: session.sandbox_network !== false,
-    permissions: session.permissions === "autoaccept" ? "autoaccept" : "prompt",
-    disabled_skills: Array.isArray(session.disabled_skills) ? session.disabled_skills : [],
-  }
 }

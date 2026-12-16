@@ -19,6 +19,7 @@ import { EffectFlock } from "@opencode/util/effect-flock"
 import { Heap } from "./heap"
 import { CpuProfile } from "./cpu-profile"
 import { ShutdownDeadline } from "./shutdown-deadline"
+import { SignalExit } from "./signal-exit"
 
 // Keep requests to the local service off any proxy. Bun reads lowercase `no_proxy` alone whenever it is set, so both
 // spellings get the same merged list.
@@ -86,6 +87,7 @@ const Handlers = Runtime.handlers(Commands, {
   },
 
   serve: () => import("./commands/handlers/serve"),
+  host: () => import("./commands/handlers/host"),
 })
 
 Effect.gen(function* () {
@@ -163,7 +165,15 @@ Effect.gen(function* () {
     teardown: (exit) =>
       defaultTeardown(exit, (code) => {
         // Commands report failures through process.exitCode.
-        const status = code === 0 ? (process.exitCode ?? 0) : code === 130 && terminated ? 143 : code
+        // A command that ends on a signal by design (host) exits 0 once its teardown finished.
+        const status =
+          code === 0
+            ? (process.exitCode ?? 0)
+            : code === 130 && SignalExit.isClean()
+              ? 0
+              : code === 130 && terminated
+                ? 143
+                : code
         // process.exit drops output still queued for a pipe; ending the streams waits for it.
         void Promise.all(
           [process.stdout, process.stderr].map((stream) => new Promise<void>((resolve) => stream.end(() => resolve()))),

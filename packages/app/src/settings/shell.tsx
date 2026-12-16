@@ -206,7 +206,8 @@ function RootSettings() {
 
   const groups = createMemo<SettingsNavGroup[]>(() => [
     {
-      items: serverTabs.map((item) => ({
+      // LocalCode: no Providers page. Models run on the Mac; there are no cloud accounts to connect.
+      items: serverTabs.filter((item) => item.value !== "providers").map((item) => ({
         ...item,
         label: language.t(item.label),
         onPrefetch: item.value === "workspaces" ? prefetchWorkspaces : undefined,

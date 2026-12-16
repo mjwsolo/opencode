@@ -9,6 +9,7 @@ import { getSettings, localcodeAvailable, setSettings, type PhoneSettings } from
 import { setThinkingSetting, THINKING_LABELS, THINKING_SETTING } from "./thinking"
 import { friendlyError, UNREACHABLE } from "./errors"
 import { pluginView, type Plugin } from "./plugins-state"
+import { TelegramRow } from "./telegram-row"
 
 // Computer use, as in the Mac's plugins screen: install (asks first, with its size), on or off, and what macOS
 // still needs, in plain words. The permission guide opens on the Mac's screen: the switches can only be flipped there.
@@ -202,6 +203,7 @@ export function LocalCodePermissions(props: { fallback: JSX.Element }) {
             </Show>
             <Show when={s().experimental}>
               <ComputerUse onError={setError} />
+              <TelegramRow onError={setError} />
             </Show>
             <SettingsRow
               title="Create a support report"

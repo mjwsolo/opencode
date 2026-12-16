@@ -52,22 +52,38 @@ function trustedSocket() {
   }
 }
 
+/** The same check without blocking the event loop: the identity checks of the phone proxy go through here. */
+async function trustedSocketAsync() {
+  try {
+    const info = statSync(SOCKET)
+    return info.isSocket() && info.uid === 0 && (await trustedDaemonProgramAsync()) ? SOCKET : undefined
+  } catch {
+    return undefined
+  }
+}
+
 // A root-owned socket is only as trustworthy as the program serving it: a tailscaled started from a folder the owner can
 // write (Homebrew's, or Intel Homebrew's /usr/local/bin) could have been replaced by anything running as the owner. The
 // service's settings file is readable by root only, so the running process's own program is checked instead.
 let daemonCheck: { at: number; ok: boolean } | undefined
+let daemonChecking: Promise<boolean> | undefined
+const DAEMON_CHECK_MS = 10_000
+
+function daemonProgramOk(line: string) {
+  const [user, ...rest] = line.trim().split(/\s+/)
+  const program = rest.join(" ")
+  return user === "root" && program.startsWith("/") && rootOwnedChain(program)
+}
+
 function trustedDaemonProgram() {
-  if (daemonCheck && Date.now() - daemonCheck.at < 10_000) return daemonCheck.ok
+  if (daemonCheck && Date.now() - daemonCheck.at < DAEMON_CHECK_MS) return daemonCheck.ok
   let ok = false
   try {
     const pids = execFileSync("/usr/bin/pgrep", ["-x", "tailscaled"], { encoding: "utf8", timeout: 2000 }).trim().split(/\s+/)
     if (pids.length && pids[0]) {
-      ok = pids.every((pid) => {
-        const line = execFileSync("/bin/ps", ["-o", "user=,comm=", "-p", pid], { encoding: "utf8", timeout: 2000 }).trim()
-        const [user, ...rest] = line.split(/\s+/)
-        const program = rest.join(" ")
-        return user === "root" && program.startsWith("/") && rootOwnedChain(program)
-      })
+      ok = pids.every((pid) =>
+        daemonProgramOk(execFileSync("/bin/ps", ["-o", "user=,comm=", "-p", pid], { encoding: "utf8", timeout: 2000 })),
+      )
     }
   } catch {
     // No tailscaled process: the socket belongs to Tailscale.app's network extension, which macOS protects.
@@ -75,6 +91,30 @@ function trustedDaemonProgram() {
   }
   daemonCheck = { at: Date.now(), ok }
   return ok
+}
+
+const output = (file: string, args: string[]) =>
+  new Promise<string>((resolve, reject) =>
+    execFile(file, args, { encoding: "utf8", timeout: 2000 }, (error, stdout) => (error ? reject(error) : resolve(stdout))),
+  )
+
+function trustedDaemonProgramAsync(): Promise<boolean> {
+  if (daemonCheck && Date.now() - daemonCheck.at < DAEMON_CHECK_MS) return Promise.resolve(daemonCheck.ok)
+  daemonChecking ??= (async () => {
+    let ok = false
+    try {
+      const pids = (await output("/usr/bin/pgrep", ["-x", "tailscaled"])).trim().split(/\s+/)
+      if (pids.length && pids[0]) {
+        const lines = await Promise.all(pids.map((pid) => output("/bin/ps", ["-o", "user=,comm=", "-p", pid])))
+        ok = lines.every(daemonProgramOk)
+      }
+    } catch {
+      ok = true
+    }
+    daemonCheck = { at: Date.now(), ok }
+    return ok
+  })().finally(() => (daemonChecking = undefined))
+  return daemonChecking
 }
 
 /** True when the file and every folder above it are owned by root and writable by no one else. */
@@ -111,9 +151,9 @@ function trustedAppCLI() {
 }
 
 
-function localAPI(pathname: string, timeout = 5000) {
-  const socketPath = trustedSocket()
-  if (!socketPath) return Promise.reject(new Error("tailscaled is not running"))
+async function localAPI(pathname: string, timeout = 5000) {
+  const socketPath = await trustedSocketAsync()
+  if (!socketPath) throw new Error("tailscaled is not running")
   return new Promise<any>((resolve, reject) => {
     const req = http.request(
       { socketPath, path: pathname, headers: { host: "local-tailscaled.sock" }, timeout },
@@ -153,15 +193,15 @@ function appJSON(args: string[]) {
 }
 
 /** Tailscale's own status JSON (the shape of `tailscale status --json`). */
-export function rawStatus(peers: boolean) {
-  if (trustedSocket()) return localAPI(`/localapi/v0/status${peers ? "" : "?peers=false"}`)
+export async function rawStatus(peers: boolean) {
+  if (await trustedSocketAsync()) return localAPI(`/localapi/v0/status${peers ? "" : "?peers=false"}`)
   return appJSON(["status", "--json", ...(peers ? [] : ["--peers=false"])])
 }
 
 /** Who is on the other end of a Tailscale connection (the shape of `tailscale whois --json`). */
-export function whois(address: string, port?: number) {
+export async function whois(address: string, port?: number) {
   const addr = port ? `${address}:${port}` : address
-  if (trustedSocket()) return localAPI(`/localapi/v0/whois?addr=${encodeURIComponent(addr)}`)
+  if (await trustedSocketAsync()) return localAPI(`/localapi/v0/whois?addr=${encodeURIComponent(addr)}`)
   return appJSON(["whois", "--json", address])
 }
 
@@ -179,7 +219,7 @@ export function phonesOf(status: any): Phone[] {
 }
 
 export async function status(): Promise<Status> {
-  const installed = trustedSocket() ? "daemon" : trustedAppCLI() ? "app" : "none"
+  const installed = (await trustedSocketAsync()) ? "daemon" : trustedAppCLI() ? "app" : "none"
   if (installed === "none") return { installed, phones: [], ...(process.platform === "darwin" ? { install: "pkg" as const } : {}) }
   try {
     const raw = await rawStatus(true)

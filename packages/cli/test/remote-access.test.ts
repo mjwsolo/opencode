@@ -1123,3 +1123,90 @@ describe("networks that overlap Tailscale", () => {
     expect(state.addresses).toEqual([])
   })
 })
+
+// The real store (Keychain) is a `security` process per call: the proxy must never wait for it while serving.
+describe("a store read and written in the background", () => {
+  function slowStore() {
+    const calls = { syncLoads: 0, asyncLoads: 0, asyncSaves: 0 }
+    let release: (() => void)[] = []
+    const gate = () => new Promise<void>((resolve) => release.push(resolve))
+    const store: RemoteAccess.DeviceStore = {
+      load: () => (calls.syncLoads++, saved),
+      save: (list) => void (saved = [...list]),
+      loadAsync: async () => {
+        calls.asyncLoads++
+        await gate()
+        return saved
+      },
+      saveAsync: async (list) => {
+        calls.asyncSaves++
+        await gate()
+        saved = [...list]
+        return true
+      },
+    }
+    const open = async () => {
+      for (let i = 0; i < 20; i++) {
+        const now = release
+        release = []
+        for (const resolve of now) resolve()
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      }
+    }
+    return { store, calls, open }
+  }
+
+  test("a sign-in works at once and is saved in the background; the periodic re-read never blocks", async () => {
+    await remote.stop()
+    const slow = slowStore()
+    const host = RemoteAccess.make({
+      target: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`,
+      authorization: AUTH,
+      ...doubles(),
+      store: slow.store,
+      lockAsync: (fn) => fn(),
+    })
+    const b = `http://127.0.0.1:${(await host.start()).port}`
+    const loadsAtStart = slow.calls.syncLoads
+    const cookie = ((await fetch(`${b}/`)).headers.get("set-cookie") ?? "").split(";")[0]!
+    expect(cookie).toContain("localcode_remote=")
+    // Not saved yet (the Keychain call is still running), yet the device is let in.
+    expect(saved).toHaveLength(0)
+    expect((await fetch(`${b}/api/x`, { headers: { cookie } })).status).toBe(200)
+    await slow.open()
+    expect(saved).toHaveLength(1)
+    // Past the re-read interval: the request is answered while the read is still waiting on the store.
+    clock += 11_000
+    expect((await fetch(`${b}/api/x`, { headers: { cookie } })).status).toBe(200)
+    expect(slow.calls.asyncLoads).toBeGreaterThan(0)
+    await slow.open()
+    expect(slow.calls.syncLoads).toBe(loadsAtStart)
+    expect((await fetch(`${b}/api/x`, { headers: { cookie } })).status).toBe(200)
+    await host.stop()
+  })
+
+  test("a sign-out made while a background save runs is not undone by it", async () => {
+    await remote.stop()
+    const slow = slowStore()
+    const host = RemoteAccess.make({
+      target: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`,
+      authorization: AUTH,
+      ...doubles(),
+      store: slow.store,
+      lockAsync: (fn) => fn(),
+    })
+    const b = `http://127.0.0.1:${(await host.start()).port}`
+    const first = ((await fetch(`${b}/`)).headers.get("set-cookie") ?? "").split(";")[0]!
+    await slow.open()
+    expect(saved).toHaveLength(1)
+    // A second browser signs in; its save is still on its way when the owner signs every device out.
+    const second = ((await fetch(`${b}/`, { headers: { "user-agent": IPHONE } })).headers.get("set-cookie") ?? "").split(";")[0]!
+    expect(second).toContain("localcode_remote=")
+    host.revoke()
+    await slow.open()
+    expect(saved.filter((device) => device.created > signedOut)).toHaveLength(0)
+    expect((await fetch(`${b}/api/x`, { headers: { cookie: first } })).status).not.toBe(200)
+    expect((await fetch(`${b}/api/x`, { headers: { cookie: second } })).status).not.toBe(200)
+    await host.stop()
+  })
+})

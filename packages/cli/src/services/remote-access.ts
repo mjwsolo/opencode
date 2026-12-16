@@ -2,7 +2,8 @@ export * as RemoteAccess from "./remote-access"
 
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { appendFile, chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import http from "node:http"
 import type { AddressInfo, Socket } from "node:net"
 import os from "node:os"
@@ -104,6 +105,13 @@ export type DeviceStore = {
   readonly load: () => StoredDevice[] | undefined
   /** false when the write did not land; the store is then not trusted for reads either. */
   readonly save: (list: ReadonlyArray<StoredDevice>) => boolean | void
+  /**
+   * The same, without blocking the event loop (the Keychain is a `security` process per call). With both, the
+   * periodic re-read and the writes made while serving requests (a sign-in, the hourly last-seen time) run in the
+   * background, so the TUI and every phone stream it proxies never stall on them.
+   */
+  readonly loadAsync?: () => Promise<StoredDevice[] | undefined>
+  readonly saveAsync?: (list: ReadonlyArray<StoredDevice>) => Promise<boolean>
 }
 
 export type SignedOutStore = {
@@ -353,6 +361,8 @@ export function make(input: {
   readonly now?: () => number
   readonly isLocal?: (address: string) => boolean
   readonly lock?: <T>(fn: () => T) => T
+  /** Tests only: the same lock, taken without blocking. */
+  readonly lockAsync?: <T>(fn: () => Promise<T>) => Promise<T>
   readonly log?: (line: string) => void
   /** LocalCode's supervisor, when the launcher started this UI: its loopback URL and control token. */
   readonly control?: { readonly url: string; readonly token: string }
@@ -366,6 +376,7 @@ export function make(input: {
 }) {
   const log = input.log ?? auditLog
   const withLock = input.lock ?? fileLock
+  const withLockAsync = input.lockAsync ?? fileLockAsync
   const isLocal = input.isLocal ?? ((address: string) => localAddresses().has(address))
   const now = input.now ?? Date.now
   const upstream = new URL(input.target)
@@ -407,6 +418,16 @@ export function make(input: {
   // A store that failed a write cannot be trusted to read back either: from then on this session's own list is the
   // truth, so a device is never signed out because the Keychain was unavailable.
   let storeBroken = false
+  const asyncStore =
+    store.loadAsync && store.saveAsync ? { loadAsync: store.loadAsync, saveAsync: store.saveAsync } : undefined
+  let reading: Promise<void> | undefined
+  let saving: Promise<void> = Promise.resolve()
+  let pending: ((stored: StoredDevice[]) => StoredDevice[])[] = []
+  // Bumped by every write, so a background read that raced one is not adopted.
+  let generation = 0
+  // A background save holds the shared lock; a write made meanwhile sets `dirty` so it is re-read.
+  let background = false
+  let dirty = false
   // Identity verdicts per peer address: the owner is trusted for 10 minutes, anything else re-checked after 30 seconds
   // (so a transient tailscale error does not lock a device out, and a refused peer cannot make us spawn whois per request).
   type Verdict = Identity | { readonly kind: "local" }
@@ -431,13 +452,18 @@ export function make(input: {
   // Under a lock shared by every LocalCode window, so a sign-out cannot be undone by another window's write landing after
   // it. When the store cannot be read, the change applies to this window only and nothing is written.
   const write = (change: (stored: StoredDevice[]) => StoredDevice[]) => {
-    withLock(() => {
+    generation++
+    // A background write of this window holds the shared lock across its Keychain calls; this one cannot wait for it
+    // here, so it goes ahead and the background write re-applies its own change on top when it finishes (`dirty`).
+    if (background) dirty = true
+    const lock = background ? <T,>(fn: () => T) => fn() : withLock
+    lock(() => {
       const stored = store.load()
       if (stored === undefined) {
         devices = live(change(devices))
         return
       }
-      devices = live(change(stored))
+      devices = live(change(unsaved(stored)))
       if (store.save(devices) === false) {
         storeBroken = true
         log("could not save signed-in devices; keeping them for this session only")
@@ -480,15 +506,73 @@ export function make(input: {
       devices = kept
       return
     }
-    const raw = store.load()
+    if (!asyncStore) return adopt(store.load())
+    // The Keychain read runs in the background; requests meanwhile use the list in memory, as they did between reads.
+    if (reading) return
+    const started = generation
+    reading = asyncStore
+      .loadAsync()
+      .catch(() => undefined)
+      .then((raw) => {
+        // A write landed while reading: it started from a newer list than this read may have seen.
+        if (generation !== started || pending.length > 0 || storeBroken) return
+        adopt(raw)
+      })
+      .finally(() => (reading = undefined))
+  }
+  const adopt = (raw: StoredDevice[] | undefined) => {
     if (raw === undefined) return
     const stored = live(raw)
-    if (stored.length !== raw.length) write((list) => list)
+    if (stored.length !== raw.length) writeLater((list) => list)
     const keep = new Set(stored.map((device) => device.hash))
     for (const device of devices) if (!keep.has(device.hash)) cut(device.id)
     const seen = new Map(devices.map((device) => [device.hash, device.lastSeen]))
     devices = stored.map((device) => ({ ...device, lastSeen: Math.max(device.lastSeen, seen.get(device.hash) ?? 0) }))
   }
+  // Writes made while serving a request (a sign-in, the hourly last-seen time, dropping an expired sign-in): applied in
+  // memory at once, saved in the background under the same lock as every other write, in order. Stores without async
+  // access (tests) save at once, as before.
+  const writeLater = (change: (stored: StoredDevice[]) => StoredDevice[]) => {
+    if (!asyncStore) return write(change)
+    generation++
+    devices = live(change(devices))
+    pending.push(change)
+    saving = saving.then(persist, persist)
+  }
+  const persist = async () => {
+    const batch = pending.slice()
+    if (batch.length === 0) return
+    await withLockAsync(async () => {
+      background = true
+      try {
+        let saved: StoredDevice[] | undefined
+        // Twice at most: a write made meanwhile by this window (`dirty`) is read back and kept.
+        for (let attempt = 0; attempt < 2; attempt++) {
+          dirty = false
+          const stored = storeBroken ? undefined : await asyncStore!.loadAsync().catch(() => undefined)
+          if (stored === undefined) break // unreadable: the change holds in this window's memory only, as in write()
+          const next = live(batch.reduce((list, change) => change(list), stored))
+          if (!(await asyncStore!.saveAsync(next).catch(() => false))) {
+            storeBroken = true
+            log("could not save signed-in devices; keeping them for this session only")
+            break
+          }
+          saved = next
+          if (!dirty) break
+        }
+        pending = pending.filter((change) => !batch.includes(change))
+        if (saved) devices = live(unsaved(saved))
+      } finally {
+        background = false
+      }
+    })
+    lastWrite = now()
+    lastRefresh = now()
+    generation++
+  }
+  // Changes still waiting for the background save, applied to a list just read, so a device signed in a moment ago is
+  // not dropped from memory by a read or another write.
+  const unsaved = (list: StoredDevice[]) => pending.reduce((out, change) => change(out), list)
   const cut = (id: string) => {
     for (const socket of sockets.get(id) ?? []) socket.destroy()
     sockets.delete(id)
@@ -517,16 +601,19 @@ export function make(input: {
       return undefined
     }
     if (now() - device.lastSeen >= DEVICE_IDLE_MS) {
-      write((stored) => stored.filter((item) => item.hash !== device.hash))
+      writeLater((stored) => stored.filter((item) => item.hash !== device.hash))
       return undefined
     }
     const seen: StoredDevice = { ...device, lastSeen: now(), node }
     devices = devices.map((item) => (item === device ? seen : item))
     // A sign-in from before identity came from Tailscale learns its node now, so signing that node out covers it.
-    if (device.node === undefined || now() - lastWrite > LAST_SEEN_WRITE_MS)
-      write((stored) =>
+    if (device.node === undefined || now() - lastWrite > LAST_SEEN_WRITE_MS) {
+      // Counted from now, so the background save is not asked again by every request until it lands.
+      lastWrite = now()
+      writeLater((stored) =>
         stored.map((item) => (item.hash === device.hash ? { ...item, lastSeen: seen.lastSeen, node } : item)),
       )
+    }
     return seen
   }
 
@@ -554,11 +641,13 @@ export function make(input: {
       node: who.node,
     }
     const known = devices.some((item) => item.node === who.node)
-    write((stored) => {
-      // The newest sign-ins of this node, up to the cap; older ones (lost cookies) are dropped.
-      const same = stored.filter((item) => item.node === who.node).sort((a, b) => b.lastSeen - a.lastSeen)
+    writeLater((stored) => {
+      // The newest sign-ins of this node, up to the cap; older ones (lost cookies) are dropped. Applied again when the
+      // background save re-reads the list, so it must not add the device twice.
+      const others = stored.filter((item) => item.hash !== device.hash)
+      const same = others.filter((item) => item.node === who.node).sort((a, b) => b.lastSeen - a.lastSeen)
       const drop = new Set(same.slice(MAX_SIGNINS_PER_NODE - 1).map((item) => item.hash))
-      return [...stored.filter((item) => !drop.has(item.hash)), device]
+      return [...others.filter((item) => !drop.has(item.hash)), device]
     })
     issued.set(key, { token, hash: device.hash, at: now() })
     log(`signed in ${device.name} (Tailscale node ${who.node}) from ${peer}`)
@@ -1424,16 +1513,44 @@ function signedOutNodeFile(): SignedOutStore {
 
 // What the proxy refused, and why: an audit trail for the owner and for debugging a phone that cannot load something.
 // Never contains tokens; paths from old pairing links are cut before the code.
+// Appended in the background, in order: a refused request must not stall the proxy on a disk write.
+let auditQueue: Promise<void> = Promise.resolve()
 function auditLog(line: string) {
+  const dir = process.env.LOCALCODE_AGENT_RUN_DIR || path.join(os.homedir(), ".local", "share", "localcode-agent", "run")
+  const safe = line.replace(/(\/auth\/(connect|wait)\/)[A-Za-z0-9_-]+/g, "$1…")
+  const entry = `${new Date().toISOString()} ${safe}\n`
+  auditQueue = auditQueue
+    .then(() => mkdir(dir, { recursive: true, mode: 0o700 }))
+    .then(() => appendFile(path.join(dir, "remote-access.log"), entry, { mode: 0o600 }))
+    .catch(() => {})
+}
+
+// The same lock, waited for without blocking the event loop.
+async function fileLockAsync<T>(fn: () => Promise<T>): Promise<T> {
+  const dir = path.join(os.homedir(), ".local", "share", "localcode-agent", "remote-devices.lock")
+  await mkdir(path.dirname(dir), { recursive: true, mode: 0o700 })
+  const deadline = Date.now() + 3000
+  while (true) {
+    try {
+      await mkdir(dir, { mode: 0o700 })
+      break
+    } catch {
+      try {
+        if (Date.now() - (await stat(dir)).mtimeMs > 10_000) await rm(dir, { recursive: true, force: true })
+      } catch {}
+      if (Date.now() > deadline) break
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+  }
   try {
-    const dir = process.env.LOCALCODE_AGENT_RUN_DIR || path.join(os.homedir(), ".local", "share", "localcode-agent", "run")
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
-    const safe = line.replace(/(\/auth\/(connect|wait)\/)[A-Za-z0-9_-]+/g, "$1…")
-    appendFileSync(path.join(dir, "remote-access.log"), `${new Date().toISOString()} ${safe}\n`, { mode: 0o600 })
-  } catch {}
+    return await fn()
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
 }
 
 // A lock directory shared by every LocalCode process of this user; a lock older than 10 s is from a crashed process.
+// Taken synchronously only by the owner's own actions (sign out, allow, sign everyone out), which wait for the save.
 function fileLock<T>(fn: () => T): T {
   const dir = path.join(os.homedir(), ".local", "share", "localcode-agent", "remote-devices.lock")
   mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 })
@@ -1455,6 +1572,15 @@ function fileLock<T>(fn: () => T): T {
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+}
+
+// A program's output without blocking the event loop; the error carries its exit code as `code`.
+function run(file: string, args: string[], timeout = 5000) {
+  return new Promise<string>((resolve, reject) =>
+    execFile(file, args, { encoding: "utf8", timeout, stdio: ["ignore", "pipe", "ignore"] } as any, (error, stdout) =>
+      error ? reject(error) : resolve(String(stdout)),
+    ),
+  )
 }
 
 // Signed-in devices: only token hashes. macOS keeps them in the login Keychain; elsewhere a 0600 file.
@@ -1498,6 +1624,19 @@ function deviceStore(): DeviceStore {
         return error?.code === "ENOENT" ? [] : undefined
       }
     },
+    loadAsync: () =>
+      readFile(file, "utf8").then(parse, (error: any) => (error?.code === "ENOENT" ? [] : undefined)),
+    saveAsync: async (list) => {
+      try {
+        await mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
+        await writeFile(file + ".tmp", JSON.stringify(list), { mode: 0o600 })
+        await chmod(file + ".tmp", 0o600)
+        await rename(file + ".tmp", file)
+        return true
+      } catch {
+        return false
+      }
+    },
     save: (list) => {
       try {
         mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
@@ -1530,7 +1669,26 @@ function deviceStore(): DeviceStore {
           return error?.status === 44 ? [] : undefined
         }
       },
-      // Synchronous so writes land in order. Only hashes and labels pass through argv; none of it signs anyone in.
+      loadAsync: async () => {
+        if (!existsSync(keychain)) return undefined
+        return run("/usr/bin/security", [
+          "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w", keychain,
+        ]).then(
+          (stdout) => parse(stdout),
+          (error: any) => (error?.code === 44 ? [] : undefined),
+        )
+      },
+      saveAsync: async (list) => {
+        if (!existsSync(keychain)) return false
+        if (list.length === 0)
+          return run("/usr/bin/security", ["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, keychain])
+            .then(() => true, (error: any) => error?.code === 44)
+        return run("/usr/bin/security", [
+          "add-generic-password", "-U", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w", JSON.stringify(list), keychain,
+        ]).then(() => true, () => false)
+      },
+      // Only hashes and labels pass through argv; none of it signs anyone in. Writes land in order: the synchronous
+      // ones block, the background ones are queued one after another under the shared lock.
       save: (list) => {
         if (!existsSync(keychain)) return false
         try {
@@ -1560,21 +1718,29 @@ function deviceStore(): DeviceStore {
     // A Mac serving with nobody logged in (LocalCode started at boot) has a locked login Keychain. Sign-ins then live in
     // a 0600 file in the owner's 0700 data folder as well, so they survive restarts. Both hold
     // only token hashes; the lists are merged on read.
+    const merge = (fromKeychain: StoredDevice[] | undefined, fromFile: StoredDevice[] | undefined) => {
+      if (fromKeychain === undefined && fromFile === undefined) return undefined
+      const merged = new Map<string, StoredDevice>()
+      for (const device of [...(fromFile ?? []), ...(fromKeychain ?? [])]) {
+        const seen = merged.get(device.id)
+        if (!seen || device.lastSeen > seen.lastSeen) merged.set(device.id, device)
+      }
+      return [...merged.values()]
+    }
     return {
-      load: () => {
-        const fromKeychain = keychainStore.load()
-        const fromFile = fileStore.load()
-        if (fromKeychain === undefined && fromFile === undefined) return undefined
-        const merged = new Map<string, StoredDevice>()
-        for (const device of [...(fromFile ?? []), ...(fromKeychain ?? [])]) {
-          const seen = merged.get(device.id)
-          if (!seen || device.lastSeen > seen.lastSeen) merged.set(device.id, device)
-        }
-        return [...merged.values()]
-      },
+      load: () => merge(keychainStore.load(), fileStore.load()),
       save: (list) => {
         const inFile = fileStore.save(list)
         const inKeychain = keychainStore.save(list)
+        return inFile || inKeychain
+      },
+      loadAsync: async () => {
+        const [fromKeychain, fromFile] = await Promise.all([keychainStore.loadAsync!(), fileStore.loadAsync!()])
+        return merge(fromKeychain, fromFile)
+      },
+      saveAsync: async (list) => {
+        const inFile = await fileStore.saveAsync!(list)
+        const inKeychain = await keychainStore.saveAsync!(list)
         return inFile || inKeychain
       },
     }

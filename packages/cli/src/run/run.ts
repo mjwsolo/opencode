@@ -51,6 +51,8 @@ const ATTACH_FILE_MAX_BYTES = 10 * 1024 * 1024
 const PIPED_INPUT_GRACE_MS = 1000
 
 /** `signal` aborts on SIGINT or SIGTERM; the run then cancels its Session and background jobs and returns. */
+export const HEADLESS_PERMISSIONS = [{ action: "question", resource: "*", effect: "deny" as const }]
+
 export function runNonInteractive(input: RunCommandInput, signal: AbortSignal) {
   return run(input, signal).catch((error) => reportRunError(input, errorMessage(error)))
 }
@@ -104,6 +106,9 @@ async function execute(input: RunCommandInput, prepared: Prepared, endpoint: End
       : undefined,
     agent: input.agent,
     environment: input.server.service ? Env.session() : undefined,
+    // Nobody can answer a question in a headless run, so the tool is not offered at all (it also costs every request
+    // its schema). A resumed session keeps its rules: changing its tool list would re-read its whole prompt.
+    permissions: HEADLESS_PERMISSIONS,
     prepare: async (next) => {
       if (explicit?.variant && !next.model)
         throw new RunTargetError("Cannot select a variant before selecting a model", next.session?.id)

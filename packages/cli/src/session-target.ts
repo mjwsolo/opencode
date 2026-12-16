@@ -39,6 +39,8 @@ export async function resolveSessionTarget(input: {
   model?: ModelRef
   agent?: string
   environment?: Readonly<Record<string, string>>
+  /** Permission rules for a session created here; a resumed session keeps its own. */
+  permissions?: ReadonlyArray<{ action: string; resource: string; effect: "allow" | "deny" | "ask" }>
   prepare: SessionTargetPreparation
   signal?: AbortSignal
 }): Promise<SessionTarget> {
@@ -68,6 +70,7 @@ export async function resolveSessionTarget(input: {
           agent: prepared.agent,
           model: prepared.model,
           location: { directory: location.directory },
+          ...(input.permissions ? { permissions: [...input.permissions] } : {}),
         },
         ...requestOptions(input.signal),
       )

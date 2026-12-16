@@ -54,6 +54,24 @@ describe("session target resolver", () => {
     expect(target).toMatchObject({ session: { id: "ses_chosen" }, resume: false })
   })
 
+  test("a headless run creates its session without the question tool; a resumed one keeps its rules", async () => {
+    const { HEADLESS_PERMISSIONS } = await import("../src/run/run")
+    const client = OpenCode.make({ baseUrl: "https://opencode.test" })
+    spyOn(client.location, "get").mockResolvedValue(location("/project"))
+    const create = spyOn(client.session, "create").mockResolvedValue(session("ses_new", "/project"))
+    await resolveSessionTarget({ client, location: { directory: "/project" }, permissions: HEADLESS_PERMISSIONS, prepare })
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ permissions: [{ action: "question", resource: "*", effect: "deny" }] }),
+    )
+
+    const resumed = session("ses_resume", "/session")
+    spyOn(client.session, "get").mockResolvedValue(resumed)
+    const update = spyOn(client.session, "update")
+    const target = await resolveSessionTarget({ client, session: resumed.id, permissions: HEADLESS_PERMISSIONS, prepare })
+    expect(target.resume).toBe(true)
+    expect(update).not.toHaveBeenCalled()
+  })
+
   test("does not create a missing explicit Session to fork", async () => {
     const client = OpenCode.make({ baseUrl: "https://opencode.test" })
     spyOn(client.session, "get").mockRejectedValue({ _tag: "SessionNotFoundError" })

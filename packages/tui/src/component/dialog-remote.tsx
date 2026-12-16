@@ -4,7 +4,8 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX 
 import { renderUnicodeCompact } from "uqr"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
-import { remoteHost, remoteURL, type RemoteState, type RemoteTailscale } from "../remote"
+import { phoneChatLink, remoteHost, remoteURL, type RemoteState, type RemoteTailscale } from "../remote"
+import { DialogConfig } from "./dialog-config"
 import { DialogHeader, DialogLayout, useDialog } from "../ui/dialog"
 import { Link } from "../ui/link"
 import { useToast } from "../ui/toast"
@@ -15,6 +16,9 @@ import { errorMessage } from "../util/error"
 // sign in (QR code), add the iPhone (QR code to the App Store, detected when it joins), then open: the QR code is this
 // Mac's address. Devices signed in to the same Tailscale account just open it, with no pairing; the owner can sign one
 // out here and allow it again. See cli services/remote-access.ts for security.
+//
+// "Continue on phone" (/phone, or c here when /remote is opened from a chat) is the same dialog showing a code for the
+// chat open on the Mac: the phone opens that chat directly, shares it live with the Mac, and either side can carry on.
 
 type Phase = "loading" | "install" | "installing" | "starting" | "signin" | "phone" | "share"
 
@@ -32,7 +36,38 @@ function megabytes(bytes: number | undefined) {
   return bytes ? `${(bytes / 1_000_000).toFixed(1)} MB` : "about 16 MB"
 }
 
-export function DialogRemote() {
+export const CONTINUE_TEXT =
+  "Scan with your phone camera. It opens this chat; you can carry on there and come back here any time."
+
+/** /phone with Experimental features off: what it is, and where to switch it on. */
+export function DialogPhoneOff() {
+  const dialog = useDialog()
+  const theme = useTheme().surface("dialog")
+  const open = () => dialog.replace(() => <DialogConfig current="experimental.enabled" />)
+  Keymap.createLayer(() => ({
+    mode: "modal",
+    commands: [{ bind: "e", title: "Open Experimental features", group: "Dialog", run: open }],
+  }))
+  return (
+    <DialogLayout
+      header={<DialogHeader title="Continue on phone · Experimental" />}
+      footer={{ actions: { primary: [{ title: "open settings", key: "e", onTrigger: open }] } }}
+    >
+      <box gap={1}>
+        <text fg={theme.text.base} wrapMode="word">
+          Continue on phone opens this chat on your iPhone, so you can carry on there and come back here any time. It is
+          still experimental, so it is off for now.
+        </text>
+        <text fg={theme.text.base} wrapMode="word">
+          To turn it on: /settings, Experimental features, on. Then run /phone again.
+        </text>
+        <text fg={theme.text.muted}>Press e to open that setting.</text>
+      </box>
+    </DialogLayout>
+  )
+}
+
+export function DialogRemote(props: { sessionID?: string; view?: "chat" | "devices" } = {}) {
   const dialog = useDialog()
   const toast = useToast()
   const dimensions = useTerminalDimensions()
@@ -47,6 +82,18 @@ export function DialogRemote() {
   const [share, setShare] = createSignal<{ state: RemoteState; link?: string }>()
   const [live, setLive] = createSignal<RemoteState | undefined>(host?.state())
   const [attempt, setAttempt] = createSignal(0)
+  // With a chat open: "chat" shows the code for that chat (/phone), "devices" the address and device list (/remote).
+  const [view, setView] = createSignal<"chat" | "devices">(props.sessionID ? (props.view ?? "devices") : "devices")
+  const chatLink = createMemo(() => {
+    const state = live() ?? share()?.state
+    const first = state?.addresses[0]
+    if (!props.sessionID || !state || !first || state.problem) return undefined
+    return phoneChatLink(first, state.port, props.sessionID)
+  })
+  const toggleView = () => {
+    if (!props.sessionID || phase() !== "share") return
+    setView((value) => (value === "chat" ? "devices" : "chat"))
+  }
   let connectAsked = false
   const abort = new AbortController()
 
@@ -191,6 +238,7 @@ export function DialogRemote() {
       { bind: "n", title: "Try again", group: "Dialog", run: () => setAttempt((value) => value + 1) },
       { bind: "r", title: "Sign out all devices", group: "Dialog", run: revokeAll },
       { bind: "s", title: "Stop sharing", group: "Dialog", run: stop },
+      { bind: "c", title: "Switch between this chat and all devices", group: "Dialog", run: toggleView },
     ],
   }))
 
@@ -339,6 +387,40 @@ export function DialogRemote() {
         </>,
       )
     const offline = (ts()?.phones.length ?? 0) > 0 && !ts()?.phones.some((phone) => phone.online)
+    const offlineNote = (
+      <Show when={offline}>
+        <text fg={theme.text.feedback.warning.base} wrapMode="word">
+          Your iPhone is not connected to Tailscale right now: open the Tailscale app on it and switch it on.
+        </text>
+      </Show>
+    )
+    const chat = chatLink()
+    if (view() === "chat" && chat)
+      return layout(
+        <>
+          {steps(3)}
+          <box gap={1}>
+            <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
+              Continue on your phone
+            </text>
+            <text fg={theme.text.base} wrapMode="word">
+              {CONTINUE_TEXT}
+            </text>
+            {offlineNote}
+            <Link href={chat} fg={theme.text.base}>
+              {chat}
+            </Link>
+          </box>
+          <text fg={theme.text.muted} wrapMode="word">
+            Messages show on both as they are written, and a question or permission answered on one goes away on the
+            other. Your phone needs this Mac awake with LocalCode open.
+          </text>
+          <text fg={theme.text.muted} wrapMode="word">
+            Press c for all devices and the address for any chat. Sharing ends when you press s or quit LocalCode.
+          </text>
+        </>,
+        chat,
+      )
     const list = entries()
     return layout(
       <>
@@ -348,14 +430,15 @@ export function DialogRemote() {
             Point your iPhone camera at the code and open the link. Any device signed in to your Tailscale account opens
             LocalCode with nothing more to do. Other Tailscale accounts are refused.
           </text>
-          <Show when={offline}>
-            <text fg={theme.text.feedback.warning.base} wrapMode="word">
-              Your iPhone is not connected to Tailscale right now: open the Tailscale app on it and switch it on.
-            </text>
-          </Show>
+          {offlineNote}
           <text fg={theme.text.muted} wrapMode="word">
             In Safari, Share, then Add to Home Screen keeps LocalCode one tap away.
           </text>
+          <Show when={chat}>
+            <text fg={theme.text.base} wrapMode="word">
+              Press c for a code that opens this chat on your phone.
+            </text>
+          </Show>
           <Show when={value.link}>
             {(link) => (
               <Link href={link()} fg={theme.text.base}>
@@ -399,7 +482,10 @@ export function DialogRemote() {
     const p = phase()
     if (p === "share")
       return {
-        secondary: [{ title: "stop", key: "s", onTrigger: stop }],
+        secondary: [
+          { title: "stop", key: "s", onTrigger: stop },
+          ...(chatLink() ? [{ title: view() === "chat" ? "all devices" : "this chat", key: "c", onTrigger: toggleView }] : []),
+        ],
         primary: [{ title: "sign out every device", key: "r", onTrigger: revokeAll }],
       }
     if (p === "install" && ts()?.install === "pkg")
@@ -413,7 +499,13 @@ export function DialogRemote() {
   }
 
   return (
-    <DialogLayout header={<DialogHeader title="Remote control · Experimental" />} footer={{ actions: footer() ?? {} }}>
+    <DialogLayout header={<DialogHeader
+          title={
+            phase() === "share" && view() === "chat" && chatLink()
+              ? "Continue on phone · Experimental"
+              : "Remote control · Experimental"
+          }
+        />} footer={{ actions: footer() ?? {} }}>
       <Show
         when={host}
         fallback={<text fg={theme.text.muted}>Remote control is only available when LocalCode runs its own server.</text>}

@@ -121,7 +121,7 @@ import { ClientMcp } from "./context/client-mcp"
 import { PanelProvider, usePanel } from "./context/panel"
 import { SessionFrame } from "./component/session-frame"
 import { createTuiClipboard } from "./clipboard"
-import { DialogRemote } from "./component/dialog-remote"
+import { DialogPhoneOff, DialogRemote } from "./component/dialog-remote"
 import { remoteHost, setRemoteHost, type RemoteHost } from "./remote"
 
 const appGlobalBindingCommands = ["session.list", "session.new", "open.menu", "terminal.suspend"] as const
@@ -1147,9 +1147,25 @@ function App() {
         // Experimental: off until Experimental features is switched on in /settings.
         enabled: remoteEnabled,
         run: () => {
-          dialog.replace(() => <DialogRemote />)
+          dialog.replace(() => (
+            <DialogRemote sessionID={route.data.type === "session" ? route.data.sessionID : undefined} />
+          ))
         },
         category: "System",
+      },
+      {
+        name: "session.phone",
+        title: "Continue on phone",
+        slash: { name: "phone" },
+        // Only inside a chat. Offered with Experimental features off too, so it can say how to switch them on.
+        enabled: () => route.data.type === "session",
+        run: () => {
+          if (route.data.type !== "session") return
+          const sessionID = route.data.sessionID
+          if (!remoteEnabled()) return dialog.replace(() => <DialogPhoneOff />)
+          dialog.replace(() => <DialogRemote sessionID={sessionID} view="chat" />)
+        },
+        category: "Session",
       },
       ...(client.restart
         ? [

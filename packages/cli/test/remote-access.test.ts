@@ -857,6 +857,69 @@ describe("LocalCode model manager from the phone", () => {
     expect((await fetch(`${base}/localcode/status`, { headers: { cookie } })).status).toBe(404)
     expect(seen.some((call) => call.url?.startsWith("/localcode"))).toBe(false)
   })
+
+  test("sessionPath is the web app's own session URL: base64url of the origin, no padding", () => {
+    const origin = "http://100.101.102.103:4097"
+    const path = RemoteAccess.sessionPath(origin, "ses_AbC123")
+    const [, server, key, session, id] = path.split("/")
+    expect(server).toBe("server")
+    expect(session).toBe("session")
+    expect(id).toBe("ses_AbC123")
+    expect(key).not.toMatch(/[=+/]/)
+    expect(Buffer.from(key!, "base64url").toString()).toBe(origin)
+    // The app's base64Encode: btoa, then + to -, / to _, padding dropped.
+    expect(key).toBe(btoa(origin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, ""))
+  })
+
+  test("openTarget takes session IDs exactly as written, and nothing else", () => {
+    expect(RemoteAccess.openTarget("/localcode/open/ses_AbC-123")).toBe("ses_AbC-123")
+    expect(RemoteAccess.openTarget("/localcode/open/")).toBeUndefined()
+    expect(RemoteAccess.openTarget("/localcode/open/a/b")).toBeUndefined()
+    expect(RemoteAccess.openTarget("/localcode/open/..%2fx")).toBeUndefined()
+    expect(RemoteAccess.openTarget("/localcode/open/a.b")).toBeUndefined()
+    expect(RemoteAccess.openTarget("/localcode/open/" + "a".repeat(129))).toBeUndefined()
+    expect(RemoteAccess.openTarget("/LOCALCODE/open/ses_1")).toBeUndefined()
+  })
+
+  test("a chat link signs a new owner device in and lands on that chat, before the app has loaded", async () => {
+    // First visit: no cookie, straight from the camera (Sec-Fetch-Site: none).
+    const response = await fetch(`${base}/localcode/open/ses_AbC123`, {
+      redirect: "manual",
+      headers: { "user-agent": IPHONE, "sec-fetch-site": "none" },
+    })
+    expect(response.status).toBe(303)
+    const location = response.headers.get("location")!
+    expect(location).toBe(RemoteAccess.sessionPath(base, "ses_AbC123"))
+    expect(response.headers.get("set-cookie")).toContain("localcode_remote=")
+    expect(saved).toHaveLength(1)
+    // Nothing reached the server for the redirect itself.
+    expect(seen).toHaveLength(0)
+    // Following it with the cookie: the app's page for that path, unchanged (the server serves the app for any path).
+    const cookie = response.headers.get("set-cookie")!.split(";")[0]!
+    const page = await fetch(`${base}${location}`, { headers: { cookie, "user-agent": IPHONE } })
+    expect(page.status).toBe(200)
+    expect(page.headers.get("set-cookie")).toBeNull()
+    expect(seen.at(-1)?.url).toBe(location)
+    // A direct session URL also works on first visit without any redirect to the home screen.
+    seen = []
+    const direct = await fetch(`${base}${location}`, { redirect: "manual", headers: { "user-agent": IPHONE } })
+    expect(direct.status).toBe(200)
+    expect(seen.at(-1)?.url).toBe(location)
+  })
+
+  test("a chat link from another account or a signed-out device opens nothing", async () => {
+    who = { kind: "other" }
+    await remote.stop()
+    base = `http://127.0.0.1:${(await remote.start()).port}`
+    const response = await fetch(`${base}/localcode/open/ses_AbC123`, { redirect: "manual" })
+    expect(response.status).toBe(403)
+    expect(response.headers.get("location")).toBeNull()
+  })
+
+  test("a chat link is only followed for GET, and only same-origin or typed", async () => {
+    expect(await status("/localcode/open/ses_1", { method: "POST", redirect: "manual", headers: { origin: base } })).not.toBe(303)
+    expect(await status("/localcode/open/ses_1", { redirect: "manual", headers: { "sec-fetch-site": "cross-site" } })).toBe(403)
+  })
 })
 
 describe("the phone lands in the chat open on the Mac", () => {

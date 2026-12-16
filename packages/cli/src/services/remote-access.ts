@@ -286,6 +286,20 @@ export function controlRoute(canonical: string, method: string, query: string) {
   return ok ? `${path}?group=${encodeURIComponent(group)}` : undefined
 }
 
+/**
+ * "Continue on phone": the web app's address for one chat on this server. The app names a server by its origin (the
+ * address the phone used, `location.origin`) in base64url, so the link opens that chat and not the home screen.
+ */
+export function sessionPath(origin: string, sessionID: string) {
+  return `/server/${Buffer.from(origin).toString("base64url")}/session/${sessionID}`
+}
+
+/** The session a `/localcode/open/<sessionID>` link names, or undefined for any other path. Matched on the raw path:
+ * session IDs are case-sensitive and the canonical path is folded. */
+export function openTarget(rawPath: string) {
+  return /^\/localcode\/open\/([A-Za-z0-9_-]{1,128})$/.exec(rawPath)?.[1]
+}
+
 export function blockedRoute(canonical: string, method: string) {
   if (BLOCKED_ANY_METHOD.some((rule) => rule.test(canonical))) return true
   if (method === "GET" || method === "HEAD") return false
@@ -689,6 +703,11 @@ export function make(input: {
     // Links from the pairing codes of earlier versions (a saved QR code, a Home Screen bookmark) just open LocalCode.
     if (readOnly && /^\/auth\/(connect|wait)\/[A-Za-z0-9_-]{1,128}$/.test(canonical))
       return respond(res, 303, "", { location: "/?open=current" })
+    // "Continue on phone" (/phone on the Mac): the QR code opens one chat. Answered here, before the app loads, with
+    // the app's own URL for it, built from the Host this phone used (already checked against the allow-list above), so
+    // the origin always matches the one the app keys its server by. The sign-in cookie rides on this redirect.
+    const opening = readOnly ? openTarget(rawPath) : undefined
+    if (opening) return respond(res, 303, "", { location: sessionPath(`http://${(req.headers.host ?? "").toLowerCase()}`, opening) })
     if (blockedRoute(canonical, method))
       return respond(res, 403, page("Not available from a phone", "Do this in LocalCode on your Mac."))
     // The chat open on the Mac right now: the phone opens it from its Home Screen icon.

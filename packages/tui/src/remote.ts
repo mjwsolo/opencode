@@ -74,3 +74,13 @@ export function remoteHost() {
 export function remoteURL(address: RemoteAddress, port: number) {
   return `http://${address.host}:${port}`
 }
+
+/**
+ * "Continue on phone": a link that opens one chat on the phone. The proxy answers it with the web app's own URL for that
+ * chat (built from the address the phone used), signing a new owner device in on the way, so the link lands on the
+ * chat even on a first visit. Undefined for an ID the proxy would not accept.
+ */
+export function phoneChatLink(address: RemoteAddress, port: number, sessionID: string) {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(sessionID)) return undefined
+  return `${remoteURL(address, port)}/localcode/open/${sessionID}`
+}

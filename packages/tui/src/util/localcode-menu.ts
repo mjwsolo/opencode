@@ -18,6 +18,7 @@ export const LOCALCODE_MENU: ReadonlySet<string> = new Set([
   "mcps",
   "models",
   "new",
+  "phone",
   "remote",
   "rename",
   "resume",

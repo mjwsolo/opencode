@@ -39,6 +39,7 @@ import { Job } from "@opencode/core/job"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { Snapshot } from "@opencode/core/snapshot"
+import { SessionHistory } from "@opencode/core/session/history"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionCompaction } from "@opencode/core/session/compaction"
 import { SessionInbox } from "@opencode/core/session/inbox"
@@ -1288,6 +1289,46 @@ describe("SessionRunnerLLM", () => {
       },
     )
   }
+
+  // The decoded-history cache (session/history.ts) must not change a single byte of any request: the provider's
+  // prompt cache depends on it. The same multi-step turn, with a screenshot and tool calls, runs with the cache and
+  // without it, and every request body must match.
+  const cachedHistoryRun = function* (s: Scenario) {
+    const image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    yield* s.session.prompt({
+      sessionID,
+      text: "Look at this",
+      files: [{ uri: `data:image/png;base64,${image}` }],
+      resume: false,
+    })
+    yield* s.llm.push(
+      TestLLM.toolCall("call-cache-1", "echo", { text: "one" }),
+      TestLLM.toolCall("call-cache-2", "echo", { text: "two" }),
+      TestLLM.text("Done", "text-cache-done"),
+    )
+    yield* s.resume
+    yield* s.llm.push(TestLLM.toolCall("call-cache-3", "echo", { text: "three" }), TestLLM.text("Again", "text-again"))
+    yield* s.runPrompt("And again")
+    // Message ids are minted per run; everything the provider sees must otherwise be identical.
+    return s.requests.map((request) => JSON.stringify(request.messages).replace(/msg_[0-9A-Za-z]+/g, "msg"))
+  }
+  const historyBodies: string[][] = []
+  scenario("decoded history cache: requests with the cache", function* (s) {
+    SessionHistory.clearDecodedCache()
+    historyBodies[0] = yield* cachedHistoryRun(s)
+    expect(historyBodies[0]).toHaveLength(5)
+    expect(SessionHistory.decodedCacheStats.hits).toBeGreaterThan(0)
+  })
+  scenario("decoded history cache: the same requests without it, byte for byte", function* (s) {
+    SessionHistory.decodedCacheStats.enabled = false
+    try {
+      const without = yield* cachedHistoryRun(s)
+      expect(historyBodies[0]).toBeDefined()
+      expect(without).toEqual(historyBodies[0]!)
+    } finally {
+      SessionHistory.decodedCacheStats.enabled = true
+    }
+  })
 
   scenario("runs the session idle hook only once the session would go idle", function* (s) {
     const hooks = yield* PluginHooks.Service

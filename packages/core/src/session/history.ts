@@ -14,6 +14,7 @@ import { SessionBlob } from "./blob.js"
 import { SessionRecentText } from "./recent-text.js"
 import { SessionMessageTable, SessionPartTable } from "./sql.js"
 import { SessionStored } from "./stored.js"
+import { Hash } from "@opencode/util/hash"
 
 type DatabaseService = Database.Interface["db"]
 
@@ -190,6 +191,116 @@ export const decodeMessageRowsWithRefs = Effect.fnUntraced(function* (
   )
 })
 
+/**
+ * Decoded history, kept between steps. Every step of a turn re-reads the whole history since the last compaction;
+ * parsing, restoring media and decoding each message again made that O(history) per step, O(n^2) per turn, with
+ * every screenshot re-read and re-encoded. Rows are still read each time, as their stored JSON text, and a message is
+ * decoded again only when that text (or one of its parts) changed, so the result is exactly what a fresh decode gives.
+ * Cached messages are frozen: a reader that changed one in place would change the next step's request.
+ */
+const DECODED_CACHE_LIMIT = 4_000
+const decodedCache = new Map<string, { readonly fingerprint: string; readonly message: SessionMessage.Info }>()
+
+/** Test hook: how many message decodes the cache saved and did, and a switch to read without it. */
+export const decodedCacheStats = { hits: 0, misses: 0, enabled: true }
+export const clearDecodedCache = () => {
+  decodedCache.clear()
+  decodedCacheStats.hits = 0
+  decodedCacheStats.misses = 0
+}
+
+const deepFreeze = <T,>(value: T): T => {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value)
+    for (const key of Object.keys(value)) deepFreeze((value as Record<string, unknown>)[key])
+  }
+  return value
+}
+
+const decodedEntries = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  fromSeq: number | undefined,
+): Effect.fn.Return<ReadonlyArray<{ readonly seq: number; readonly message: SessionMessage.Info }>, MessageDecodeError> {
+  const rows = yield* db
+    .select({
+      id: SessionMessageTable.id,
+      session_id: SessionMessageTable.session_id,
+      type: SessionMessageTable.type,
+      seq: SessionMessageTable.seq,
+      time_created: SessionMessageTable.time_created,
+      time_updated: SessionMessageTable.time_updated,
+      raw: sql<string>`${SessionMessageTable.data}`,
+    })
+    .from(SessionMessageTable)
+    .where(
+      and(
+        eq(SessionMessageTable.session_id, sessionID),
+        fromSeq === undefined ? undefined : gte(SessionMessageTable.seq, fromSeq),
+      ),
+    )
+    .orderBy(asc(SessionMessageTable.seq))
+    .all()
+    .pipe(Effect.orDie)
+  const parts = new Map<SessionMessage.ID, string[]>()
+  const assistantIDs = rows.flatMap((row) => (row.type === "assistant" ? [row.id] : []))
+  for (const ids of DatabaseBatch.batches(assistantIDs, 1)) {
+    const partRows = yield* db
+      .select({ message_id: SessionPartTable.message_id, raw: sql<string>`${SessionPartTable.data}` })
+      .from(SessionPartTable)
+      .where(inArray(SessionPartTable.message_id, ids))
+      .orderBy(asc(SessionPartTable.message_id), asc(SessionPartTable.ordinal))
+      .all()
+      .pipe(Effect.orDie)
+    for (const part of partRows) {
+      const list = parts.get(part.message_id)
+      if (list) list.push(part.raw)
+      else parts.set(part.message_id, [part.raw])
+    }
+  }
+  const fingerprints = rows.map((row) => {
+    const own = parts.get(row.id)
+    // The type and the separators are part of the text, so no two different inputs share one.
+    return Hash.fast(`${row.type}\u0000${row.raw}\u0000${own ? own.join("\u0001") : ""}`)
+  })
+  const misses: number[] = []
+  const out: Array<{ readonly seq: number; readonly message: SessionMessage.Info } | undefined> = rows.map(
+    (row, index) => {
+      const key = `${sessionID}/${row.id}`
+      const hit = decodedCacheStats.enabled ? decodedCache.get(key) : undefined
+      if (hit && hit.fingerprint === fingerprints[index]) {
+        decodedCacheStats.hits++
+        decodedCache.delete(key)
+        decodedCache.set(key, hit)
+        return { seq: row.seq, message: hit.message }
+      }
+      misses.push(index)
+      return undefined
+    },
+  )
+  if (misses.length > 0) {
+    // The rows as `select()` and `withParts` give them, for the misses only.
+    const full = misses.map((index) => {
+      const { raw, ...row } = rows[index]!
+      const data = JSON.parse(raw) as (typeof SessionMessageTable.$inferSelect)["data"]
+      const own = parts.get(row.id)?.map((part) => JSON.parse(part) as (typeof SessionPartTable.$inferSelect)["data"])
+      if (!own) return { ...row, data }
+      const inline = "content" in data ? data.content : undefined
+      return { ...row, data: { ...data, content: Array.isArray(inline) ? [...own, ...inline] : own } } as typeof SessionMessageTable.$inferSelect
+    })
+    const hydrated = yield* SessionBlob.hydrate(db, full)
+    for (const [position, row] of hydrated.entries()) {
+      const message = deepFreeze(yield* decodeMessageRow(row))
+      const index = misses[position]!
+      decodedCacheStats.misses++
+      decodedCache.set(`${sessionID}/${row.id}`, { fingerprint: fingerprints[index]!, message })
+      out[index] = { seq: row.seq, message }
+    }
+    while (decodedCache.size > DECODED_CACHE_LIMIT) decodedCache.delete(decodedCache.keys().next().value!)
+  }
+  return out as ReadonlyArray<{ readonly seq: number; readonly message: SessionMessage.Info }>
+})
+
 const messageEntries = Effect.fnUntraced(function* (
   db: DatabaseService,
   sessionID: SessionSchema.ID,
@@ -200,23 +311,7 @@ const messageEntries = Effect.fnUntraced(function* (
   MessageDecodeError
 > {
   const compaction = yield* latestCompaction(db, sessionID, boundary, before)
-  const rows = yield* db
-    .select()
-    .from(SessionMessageTable)
-    .where(
-      and(
-        eq(SessionMessageTable.session_id, sessionID),
-        compaction ? gte(SessionMessageTable.seq, compaction.seq) : undefined,
-      ),
-    )
-    .orderBy(asc(SessionMessageTable.seq))
-    .all()
-    .pipe(Effect.orDie)
-  const decoded = yield* Effect.forEach(
-    yield* SessionBlob.hydrate(db, yield* withParts(db, rows)),
-    (row) => decodeMessageRow(row).pipe(Effect.map((message) => ({ seq: row.seq, message }))),
-    { concurrency: 1 },
-  )
+  const decoded = yield* decodedEntries(db, sessionID, compaction?.seq)
   // A window that cannot replay leaves nothing to start from, so read from the compaction before it.
   const start = decoded[0]
   if (compaction && start && !replayable(start.message, boundary))

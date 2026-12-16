@@ -828,6 +828,22 @@ function Bench(props: { running: boolean; model?: string; onChanged: () => void;
                     {run.version}
                   </span>
                   <For each={run.warnings}>{(w) => <span class="text-v2-text-text-muted">{w}</span>}</For>
+                  <span class="flex justify-end">
+                    <span
+                      role="button"
+                      tabindex="0"
+                      data-action="localcode-bench-delete"
+                      class="rounded-[6px] border border-v2-border-border-muted px-3 py-1.5 text-v2-text-text-base"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        void post("/bench/history/delete", { id: run.id })
+                          .then(() => refetchHistory())
+                          .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+                      }}
+                    >
+                      Delete
+                    </span>
+                  </span>
                 </span>
               </Show>
             </button>

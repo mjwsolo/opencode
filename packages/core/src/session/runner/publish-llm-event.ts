@@ -170,6 +170,8 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
       readonly ordinal: number
       readonly values: string[]
       pending: string
+      /** The fragment's first chunk went out at once; later ones are batched. */
+      shown?: boolean
       timer?: Fiber.Fiber<void>
       native?: SessionMessage.Native
     }
@@ -201,8 +203,14 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
       if (delta) current.pending += value
       if (native !== undefined) current.native = { ...current.native, ...native }
       if (current.pending && !current.timer) {
-        // Own the trailing flush in the provider fiber, even if no more chunks arrive.
-        current.timer = yield* Effect.gen(function* () {
+        // Own the trailing flush in the provider fiber, even if no more chunks arrive. A fragment's first chunk is
+        // published at once, so the first visible token is not held back by the batch interval; later chunks batch.
+        let finished = false
+        const timer = yield* Effect.gen(function* () {
+          if (!current.shown) {
+            current.shown = true
+            yield* publishDelta(id)
+          }
           while (current.pending) {
             yield* Effect.sleep(deltaBatchInterval)
             yield* publishDelta(id)
@@ -210,11 +218,14 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {
+              finished = true
               current.timer = undefined
             }),
           ),
           Effect.forkChild({ startImmediately: true }),
         )
+        // A first chunk published synchronously finishes the fiber before it is returned here.
+        if (!finished) current.timer = timer
       }
       return current.ordinal
     })

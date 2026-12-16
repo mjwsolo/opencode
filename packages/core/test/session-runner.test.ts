@@ -914,7 +914,7 @@ function* verifyEphemeralDeltas(s: Scenario, kind: FragmentKind) {
   const expectedContext = [{ type: "user", text: prompt }, fixture.expectedAssistant]
   yield* s.admit(prompt)
   const live = fixture.delta
-    ? yield* s.bus.subscribe(fixture.delta).pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped)
+    ? yield* s.bus.subscribe(fixture.delta).pipe(Stream.take(2), Stream.runCollect, Effect.forkScoped)
     : undefined
   yield* Effect.yieldNow
   yield* s.llm.push(fixture.completeEvents)
@@ -931,7 +931,9 @@ function* verifyEphemeralDeltas(s: Scenario, kind: FragmentKind) {
     : []
   if (live) {
     const streamed = Array.from(yield* Fiber.join(live))
-    expect(streamed).toHaveLength(1)
+    // The first chunk goes out at once; the other 31 in one batch.
+    expect(streamed).toHaveLength(2)
+    expect((streamed[0]?.data as { delta?: string } | undefined)?.delta).toBe(chunks[0])
     expect(
       streamed
         .map((event) => {

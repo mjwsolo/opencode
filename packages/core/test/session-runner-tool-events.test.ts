@@ -374,12 +374,16 @@ it.effect("batches text deltas and flushes pending text before the terminal even
       { discard: true },
     )
 
-    expect(published.filter((event) => event.type === "session.text.delta")).toHaveLength(0)
+    // The first chunk is shown at once; the rest wait for the batch.
+    expect(published.filter((event) => event.type === "session.text.delta").map((event) => event.data)).toMatchObject([
+      { delta: "one" },
+    ])
     yield* TestClock.adjust("99 millis")
-    expect(published.filter((event) => event.type === "session.text.delta")).toHaveLength(0)
+    expect(published.filter((event) => event.type === "session.text.delta")).toHaveLength(1)
     yield* TestClock.adjust("1 millis")
     expect(published.filter((event) => event.type === "session.text.delta").map((event) => event.data)).toMatchObject([
-      { delta: "one two three" },
+      { delta: "one" },
+      { delta: " two three" },
     ])
 
     yield* publisher.publish(LLMEvent.textDelta({ id: "text", text: " four" }))
@@ -390,6 +394,27 @@ it.effect("batches text deltas and flushes pending text before the terminal even
     const count = published.length
     yield* TestClock.adjust("1 second")
     expect(published).toHaveLength(count)
+  }),
+)
+
+it.effect("shows the first chunk of a step without waiting for the batch interval", () =>
+  Effect.gen(function* () {
+    const { published, publisher } = capture()
+    yield* publisher.publish(LLMEvent.textStart({ id: "text" }))
+    yield* publisher.publish(LLMEvent.textDelta({ id: "text", text: "Hello" }))
+    // No clock movement at all: the first token is already out.
+    expect(published.filter((event) => event.type === "session.text.delta").map((event) => event.data)).toMatchObject([
+      { delta: "Hello" },
+    ])
+    yield* publisher.publish(LLMEvent.textDelta({ id: "text", text: " there" }))
+    yield* publisher.publish(LLMEvent.textDelta({ id: "text", text: "!" }))
+    expect(published.filter((event) => event.type === "session.text.delta")).toHaveLength(1)
+    yield* TestClock.adjust("100 millis")
+    expect(published.filter((event) => event.type === "session.text.delta").map((event) => event.data)).toMatchObject([
+      { delta: "Hello" },
+      { delta: " there!" },
+    ])
+    yield* publisher.flush()
   }),
 )
 
@@ -476,9 +501,10 @@ it.effect("batches reasoning deltas and flushes pending reasoning before the ter
       { discard: true },
     )
 
+    // The first chunk at once, the rest in one batch flushed before the end.
     expect(
       published.filter((event) => event.type === "session.reasoning.delta").map((event) => event.data),
-    ).toMatchObject([{ delta: "one two three" }])
+    ).toMatchObject([{ delta: "one" }, { delta: " two three" }])
     expect(published.slice(-2).map((event) => event.type)).toEqual([
       "session.reasoning.delta",
       "session.reasoning.ended.1",

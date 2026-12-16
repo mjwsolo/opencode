@@ -1170,7 +1170,7 @@ describe("ReadTool", () => {
         output: { type: "text-page", content: "hello", mime: "text/plain", offset: 2, truncated: true, next: 3 },
       })
       if (result.status !== "completed") return
-      expect(result.metadata).toEqual({ truncated: true })
+      expect(result.metadata).toEqual({ truncated: true, readPage: true })
       expect(result.content).toEqual([
         {
           type: "text",

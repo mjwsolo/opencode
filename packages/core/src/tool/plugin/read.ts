@@ -14,6 +14,7 @@ import { Skill } from "../../skill.js"
 import { SkillDiscovery } from "../../skill/discovery.js"
 import { ReadToolFileSystem } from "../read-filesystem.js"
 import { Environment } from "../../environment/index.js"
+import { ToolOutput } from "../../tool-output.js"
 
 export const name = "read"
 const FILENAME = "LOCALCODE.md"
@@ -163,7 +164,15 @@ export const Plugin = {
               Effect.map((result) => ({
                 output: result.output,
                 content: toModelContent(result.path, input.offset, result.output),
-                metadata: { truncated: result.output.type === "file" ? false : result.output.truncated },
+                metadata: {
+                  truncated: result.output.type === "file" ? false : result.output.truncated,
+                  // Text is cut to the same limits as every other tool's output (tool-output.ts), noting the offset to
+                  // read on from; a page of up to 50 KB otherwise went to the model whole.
+                  ...(result.output.type === "list-page" ||
+                  (result.output.type === "file" && result.output.encoding === "base64")
+                    ? {}
+                    : { [ToolOutput.READ_PAGE]: true }),
+                },
               })),
               Effect.mapError((error) => {
                 if (error instanceof ToolFailure) return error

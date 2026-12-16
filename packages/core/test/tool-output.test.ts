@@ -27,6 +27,36 @@ const withStore = <A, E, R>(
   })
 
 describe("ToolOutput", () => {
+  it.live("cuts a file read to the same byte limit and says which offset reads on", () =>
+    withStore(
+      (service, fs, root) =>
+        Effect.gen(function* () {
+          const lines = Array.from({ length: 800 }, (_, i) => `${i + 1}: ${"x".repeat(60)}`)
+          const text = ["Read file big.ts, lines 1-800", ...lines].join("\n")
+          const result = yield* service.truncate({
+            content: [{ type: "text", text }],
+            metadata: { truncated: false, [ToolOutput.READ_PAGE]: true },
+          })
+          const shown = result.content.map((item) => (item.type === "text" ? item.text : "")).join("")
+          expect(Buffer.byteLength(shown)).toBeLessThanOrEqual(16 * 1024 + 200)
+          const last = Number(/^(\d+): x+$/m.exec(shown.split("\n").at(-2) ?? "")?.[1])
+          expect(last).toBeGreaterThan(200)
+          expect(shown.split("\n").at(-1)).toBe(
+            `[File truncated to 16 KB: lines 1-${last} shown. Read on with offset: ${last + 1}]`,
+          )
+          // Whole lines only, and nothing saved: the model reads the file again itself.
+          expect(shown.split("\n").at(-2)).toBe(`${last}: ${"x".repeat(60)}`)
+          expect(result.metadata).toMatchObject({ truncated: true })
+          expect(result.metadata?.outputPath).toBeUndefined()
+          expect(yield* fs.existsSafe(path.join(root, ToolOutput.DIRECTORY))).toBe(false)
+          // A read within the limits is left as the read tool returned it.
+          const small = { content: [{ type: "text" as const, text: "Read file a.ts, lines 1-1\n1: a" }], metadata: { truncated: false, [ToolOutput.READ_PAGE]: true } }
+          expect(yield* service.truncate(small)).toBe(small)
+        }),
+      { maxBytes: 16 * 1024 },
+    ),
+  )
+
   it.live("writes oversized text and returns a bounded preview", () =>
     withStore(
       (service, fs) =>

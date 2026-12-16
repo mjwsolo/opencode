@@ -17,6 +17,12 @@ export const DIRECTORY = "tool-output"
 
 export const fileName = (timestamp?: number) => "tool_" + Identifier.create(false, timestamp)
 
+/**
+ * Metadata a paged file read sets: its numbered lines are cut to the same limits as any tool output, and the note
+ * says which offset reads on, instead of saving a copy of a file the model can read again itself.
+ */
+export const READ_PAGE = "readPage"
+
 type Result = Tool.NormalizedResult
 
 type Limits = {
@@ -85,7 +91,8 @@ const layer = Layer.effect(
     })
 
     const truncate = Effect.fnUntraced(function* (result: Result) {
-      if (result.metadata?.truncated !== undefined) return result
+      const readPage = result.metadata?.[READ_PAGE] === true
+      if (result.metadata?.truncated !== undefined && !readPage) return result
       const content = result.content
       // A line break joins text parts unless the text before already ends in one.
       const text = content.reduce(
@@ -100,7 +107,8 @@ const layer = Layer.effect(
       const limits = state.get()
       const totalLines = countLines(text)
       if (totalLines <= limits.maxLines && Buffer.byteLength(text, "utf-8") <= limits.maxBytes)
-        return { ...result, metadata: { ...result.metadata, truncated: false } }
+        return readPage ? result : { ...result, metadata: { ...result.metadata, truncated: false } }
+      if (readPage) return cutReadPage(result, text, limits)
 
       // Cut once, at the line or byte limit, whichever comes first, so a line too long for the space left shows its
       // start. The preview never ends on a line break.
@@ -192,6 +200,32 @@ export const node = makeLocationNode({
   layer,
   deps: [FSUtil.node, Global.node, cleanupNode],
 })
+
+/**
+ * A file read over the limits: whole numbered lines up to the limit, then where to read on. Only the first content line
+ * may be cut, when even one line does not fit (lines are already capped at 2,000 characters).
+ */
+function cutReadPage(result: Result, text: string, limits: Limits): Result {
+  const end = Math.min(afterLines(text, limits.maxLines), byteBoundary(text, limits.maxBytes))
+  let shown = text.slice(0, end)
+  const whole = shown.lastIndexOf("\n")
+  if (whole > 0 && end < text.length && !text.startsWith("\n", end)) shown = shown.slice(0, whole)
+  shown = shown.replace(/\r?\n$/, "")
+  const numbered = [...shown.matchAll(/^(\d+): /gm)]
+  const first = numbered[0]?.[1]
+  const last = numbered.at(-1)?.[1]
+  const kb = Math.round(limits.maxBytes / 1024)
+  const note =
+    first !== undefined && last !== undefined
+      ? `[File truncated to ${kb} KB: lines ${first}-${last} shown. Read on with offset: ${Number(last) + 1}]`
+      : `[File truncated to ${kb} KB. Read it in sections with offset and limit.]`
+  const files = result.content.filter((item) => item.type === "file")
+  return {
+    ...result,
+    content: [...files, { type: "text", text: `${shown}\n${note}` }],
+    metadata: { ...result.metadata, truncated: true },
+  }
+}
 
 /** How many lines `text` has, not counting an empty one after a final line break. Counts without splitting. */
 function countLines(text: string) {

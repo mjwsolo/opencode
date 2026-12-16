@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { friendlyError, httpError, modelNotice, NOT_ANSWERING, TOO_OLD, UNREACHABLE } from "./errors"
+import { friendlyError, httpError, MAC_OFFLINE, modelNotice, NOT_ANSWERING, TOO_OLD, UNREACHABLE } from "./errors"
 
 describe("errors on the phone say what happened and what to do", () => {
   test("the Mac's short phrases become plain sentences", () => {
@@ -47,7 +47,8 @@ describe("errors on the phone say what happened and what to do", () => {
   test("the chat notice follows the model's state", () => {
     expect(modelNotice({ state: "ready", current: "m" })).toBeUndefined()
     expect(modelNotice(undefined)).toBeUndefined()
-    expect(modelNotice(undefined, { unreachable: true })).toEqual({ tone: "danger", text: UNREACHABLE })
+    expect(modelNotice(undefined, { unreachable: true })).toEqual({ tone: "danger", text: MAC_OFFLINE })
+    expect(MAC_OFFLINE).toBe("Your Mac is offline or LocalCode isn't running. The chat will continue when it's back.")
     expect(modelNotice({ state: "idle" })).toEqual({
       tone: "danger",
       text: "No model is loaded on your Mac. Pick one to start chatting.",

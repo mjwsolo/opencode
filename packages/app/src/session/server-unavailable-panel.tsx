@@ -6,11 +6,15 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { useServer } from "@/runtime/server/current"
 import { selectServerVersion } from "@/runtime/server/health-machine"
 import { type ServerConnection, useServers } from "@/runtime/server/registry"
+import { MAC_OFFLINE_DETAIL, MAC_OFFLINE_TITLE } from "@/localcode/errors"
+import { onPhone } from "@/localcode/phone"
 
 export function ServerUnavailablePanel(props: { reason: "incompatible" | "unreachable"; onClose?: () => void }) {
   const language = useLanguage()
   const server = useServer()
   const servers = useServers()
+  // On the phone the "server" is the owner's Mac: say so in those words.
+  const mac = () => props.reason === "unreachable" && onPhone()
 
   return (
     <div class="flex-1 min-h-0 overflow-hidden">
@@ -18,17 +22,21 @@ export function ServerUnavailablePanel(props: { reason: "incompatible" | "unreac
         <Icon name="outline-hexagonal-warning" size="large" class="text-v2-state-fg-danger" />
         <div class="flex flex-col items-center gap-2">
           <div class="text-16-medium text-text max-w-md">
-            {props.reason === "incompatible"
-              ? language.t("session.error.incompatible")
-              : language.t("session.error.unreachable")}
+            {mac()
+              ? MAC_OFFLINE_TITLE
+              : props.reason === "incompatible"
+                ? language.t("session.error.incompatible")
+                : language.t("session.error.unreachable")}
           </div>
           <div class="text-13-regular text-text-weak max-w-md">
-            {props.reason === "incompatible"
-              ? language.t("session.error.incompatible.description", {
-                  server: servers.label(server.conn),
-                  version: selectServerVersion(server.health) ?? "1",
-                })
-              : language.t("session.error.unreachable.description", { server: servers.label(server.conn) })}
+            {mac()
+              ? MAC_OFFLINE_DETAIL
+              : props.reason === "incompatible"
+                ? language.t("session.error.incompatible.description", {
+                    server: servers.label(server.conn),
+                    version: selectServerVersion(server.health) ?? "1",
+                  })
+                : language.t("session.error.unreachable.description", { server: servers.label(server.conn) })}
           </div>
         </div>
         <Show when={props.onClose}>

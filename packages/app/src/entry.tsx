@@ -14,6 +14,7 @@ import zh from "@/runtime/i18n/zh"
 import { authFromToken } from "@/runtime/server/api"
 import pkg from "../package.json"
 import { ServerConnection } from "@/runtime/server/registry"
+import { detectPhone } from "@/localcode/phone"
 
 const getLocale = () => {
   if (typeof navigator === "undefined") return "en" as const
@@ -81,6 +82,9 @@ if (root instanceof HTMLElement && root.dataset.opencodeMounted === undefined) {
   void loadInitialLocale().then((locale) => {
     const auth = authFromToken(new URLSearchParams(location.search).get("auth_token"))
     clearAuthToken()
+    // On the phone (behind the Mac's /remote proxy), noted now while the Mac is answering, so the chat can later say
+    // "your Mac is offline" rather than a generic error.
+    if (web.currentServerUrl) void detectPhone()
     const standalone = isStandalone()
     root.dataset.standalone = String(standalone)
 

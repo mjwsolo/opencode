@@ -1,23 +1,43 @@
 // Above the phone's composer: what the Mac's model is doing when it cannot answer yet (no model, loading, downloading,
 // failed to load, Mac unreachable), in plain words with the one action that fixes it. Without this a message sent
 // while the model was down came back as "connection refused". Shown only behind /remote; hidden when the model is ready.
+// When the Mac itself stops answering (asleep, LocalCode quit, sharing stopped) it says so, and goes away by itself when
+// the Mac is back; the chat then catches up on its own (the event stream reconnects and reloads the transcript).
 import { Button } from "@opencode/ui/button"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { createEffect, createSignal, onCleanup, Show } from "solid-js"
 import type { ModelSelection } from "@/providers/models/selection"
 import { modelNotice, type ModelState } from "./errors"
+import { detectPhone, onPhone, reachMac } from "./phone"
 
 export function LocalCodeModelNotice(props: { model?: ModelSelection }) {
   const dialog = useDialog()
-  const [on, setOn] = createSignal(false)
+  const [models, setModels] = createSignal(false)
+  const on = () => models() || onPhone()
   const [st, setSt] = createSignal<ModelState>()
   const [unreachable, setUnreachable] = createSignal(false)
   const [since, setSince] = createSignal<number>()
   const [now, setNow] = createSignal(Date.now())
   let failures = 0
+  let misses = 0
+  let probing = false
+
+  // The Mac itself: two probes in a row without any answer is a Mac that cannot be reached.
+  const probe = () => {
+    if (probing) return
+    probing = true
+    void reachMac()
+      .then((ok) => {
+        misses = ok ? 0 : misses + 1
+        if (ok && !models()) setUnreachable(false)
+        if (misses >= 2) setUnreachable(true)
+      })
+      .finally(() => (probing = false))
+  }
 
   const read = () =>
-    fetch("/localcode/status", { credentials: "same-origin", cache: "no-store" })
+    // A sleeping Mac never answers at all, so the poll gives up after a few seconds instead of hanging.
+    fetch("/localcode/status", { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(5000) })
       .then((res) => (res.ok ? (res.json() as Promise<ModelState>) : Promise.reject(new Error(String(res.status)))))
       .then(
         (next) => {
@@ -29,9 +49,10 @@ export function LocalCodeModelNotice(props: { model?: ModelSelection }) {
         () => setUnreachable(++failures >= 2),
       )
 
+  void detectPhone()
   void import("./sheet").then(({ localcodeAvailable }) =>
     localcodeAvailable().then((ok) => {
-      setOn(ok)
+      setModels(ok)
       if (ok) void read()
     }),
   )
@@ -39,8 +60,10 @@ export function LocalCodeModelNotice(props: { model?: ModelSelection }) {
     setNow(Date.now())
     if (!on()) return
     // Faster while something is changing, slower while all is well.
-    const busy = st()?.state !== "ready" || unreachable()
-    if (busy || Math.round(Date.now() / 1000) % 6 === 0) void read()
+    const busy = (models() && st()?.state !== "ready") || unreachable()
+    if (!busy && Math.round(Date.now() / 1000) % 6 !== 0) return
+    if (models()) void read()
+    else probe()
   }, 1000)
   onCleanup(() => clearInterval(timer))
   createEffect(() => {
@@ -49,7 +72,8 @@ export function LocalCodeModelNotice(props: { model?: ModelSelection }) {
     if (!loading && since() !== undefined) setSince(undefined)
   })
 
-  const notice = () => (on() ? modelNotice(st(), { unreachable: unreachable(), since: since(), now: now() }) : undefined)
+  const notice = () =>
+    on() ? modelNotice(models() ? st() : undefined, { unreachable: unreachable(), since: since(), now: now() }) : undefined
   const open = (start: "models" | "server") =>
     void import("./sheet").then(({ DialogLocalCode }) =>
       dialog.show(() => <DialogLocalCode model={props.model} start={start} />),

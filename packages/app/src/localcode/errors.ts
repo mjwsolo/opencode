@@ -4,6 +4,10 @@
 
 export const UNREACHABLE =
   "Can't reach your Mac. Check that it is awake and connected (Tailscale on, same account), then try again."
+/** The chat's banner (and the chat screen) on the phone while the Mac cannot be reached. */
+export const MAC_OFFLINE_TITLE = "Your Mac is offline or LocalCode isn't running."
+export const MAC_OFFLINE_DETAIL = "The chat will continue when it's back."
+export const MAC_OFFLINE = `${MAC_OFFLINE_TITLE} ${MAC_OFFLINE_DETAIL}`
 export const NOT_ANSWERING = "LocalCode on your Mac is not answering. It may be restarting: try again in a moment."
 export const TOO_OLD = "LocalCode on your Mac does not offer this yet. Update LocalCode on the Mac."
 
@@ -69,7 +73,7 @@ const seconds = (since: number | undefined, now: number) =>
  */
 export function modelNotice(st: ModelState | undefined, opts: { unreachable?: boolean; since?: number; now?: number } = {}): Notice {
   const now = opts.now ?? Date.now()
-  if (opts.unreachable) return { tone: "danger", text: UNREACHABLE }
+  if (opts.unreachable) return { tone: "danger", text: MAC_OFFLINE }
   if (!st) return undefined
   if (st.bench_running) return { tone: "info", text: "A benchmark is running on your Mac. Chat continues when it finishes." }
   const name = st.model || st.current || "the model"

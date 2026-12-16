@@ -1214,11 +1214,30 @@ function deviceStore(): DeviceStore {
       return []
     }
   }
+  const fileStore: DeviceStore = {
+    load: () => {
+      try {
+        return parse(readFileSync(file, "utf8"))
+      } catch (error: any) {
+        return error?.code === "ENOENT" ? [] : undefined
+      }
+    },
+    save: (list) => {
+      try {
+        mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+        writeFileSync(file, JSON.stringify(list), { mode: 0o600 })
+        chmodSync(file, 0o600)
+        return true
+      } catch {
+        return false
+      }
+    },
+  }
   if (process.platform === "darwin") {
     // The login Keychain by path, not through the search list: the list can be empty (a different HOME, a fresh
     // account), and a lookup there answers "not found", which must never read as "no paired devices".
     const keychain = path.join(os.homedir(), "Library", "Keychains", "login.keychain-db")
-    return {
+    const keychainStore: DeviceStore = {
       // Read fresh each time: writes merge with what other LocalCode windows stored.
       load: () => {
         if (!existsSync(keychain)) return undefined
@@ -1262,19 +1281,27 @@ function deviceStore(): DeviceStore {
         }
       },
     }
+    // A Mac serving with nobody logged in (LocalCode started at boot) has a locked login Keychain. Paired devices then
+    // live in a 0600 file in the owner's 0700 data folder as well, so a phone stays paired across restarts. Both hold
+    // only token hashes; the lists are merged on read.
+    return {
+      load: () => {
+        const fromKeychain = keychainStore.load()
+        const fromFile = fileStore.load()
+        if (fromKeychain === undefined && fromFile === undefined) return undefined
+        const merged = new Map<string, StoredDevice>()
+        for (const device of [...(fromFile ?? []), ...(fromKeychain ?? [])]) {
+          const seen = merged.get(device.id)
+          if (!seen || device.lastSeen > seen.lastSeen) merged.set(device.id, device)
+        }
+        return [...merged.values()]
+      },
+      save: (list) => {
+        const inFile = fileStore.save(list)
+        const inKeychain = keychainStore.save(list)
+        return inFile || inKeychain
+      },
+    }
   }
-  return {
-    load: () => {
-      try {
-        return parse(readFileSync(file, "utf8"))
-      } catch (error: any) {
-        return error?.code === "ENOENT" ? [] : undefined
-      }
-    },
-    save: (list) => {
-      mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
-      writeFileSync(file, JSON.stringify(list), { mode: 0o600 })
-      chmodSync(file, 0o600)
-    },
-  }
+  return fileStore
 }

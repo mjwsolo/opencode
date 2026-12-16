@@ -28,6 +28,8 @@ export type ComposerAttachmentConfig = {
   onError: (error: unknown) => void
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- a failed upload is opaque; the host formats it
   onUploadError: (error: unknown) => void
+  /** An image was added but the selected model does not take images (LocalCode offers image support). */
+  onImageWithoutVision?: () => void
   readClipboardImage?: () => Promise<File | null>
   getPathForFile?: (file: File) => string
   onDragCancel?: (callback: () => void) => () => void
@@ -68,6 +70,7 @@ export function createComposerAttachments(
     const mime = await attachmentMime(file)
     const destination = input.destination()
 
+    if (imageMimes.has(mime) && !destination.input.image) input.onImageWithoutVision?.()
     if (native(mime, destination.input) && file.size <= MAX_INLINE_BYTES) return addInline(file, mime, target, clipboard)
     const sourcePath = input.getPathForFile?.(file) || undefined
 

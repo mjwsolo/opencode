@@ -491,6 +491,7 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
           title: language.t("common.requestFailed"),
           description: error instanceof Error ? error.message : String(error),
         }),
+      onImageWithoutVision: () => void import("@/localcode/vision").then(({ offerVision }) => offerVision(dialog)),
       readClipboardImage: platform.readClipboardImage,
       getPathForFile: platform.getPathForFile,
       onDragCancel: platform.onDragCancel,

@@ -7,6 +7,53 @@ import { createResource, createSignal, Show, type JSX } from "solid-js"
 import { SettingsRow } from "@/settings/row"
 import { getSettings, localcodeAvailable, setSettings, type PhoneSettings } from "./sheet"
 import { setThinkingSetting, THINKING_LABELS, THINKING_SETTING } from "./thinking"
+import { friendlyError, UNREACHABLE } from "./errors"
+
+type Plugin = { key: string; name: string; summary: string; installed: boolean; enabled?: boolean; detail?: string; busy?: boolean }
+
+// Computer use on or off, as in the Mac's /plugins. Installing it and granting its macOS permissions need the Mac.
+function ComputerUse(props: { onError: (text: string) => void }) {
+  const [plugin, setPlugin] = createSignal<Plugin>()
+  const read = () =>
+    fetch("/localcode/plugins", { credentials: "same-origin", cache: "no-store" })
+      .then((res) => (res.ok ? (res.json() as Promise<{ plugins: Plugin[] }>) : undefined))
+      .then((body) => setPlugin(body?.plugins.find((p) => p.key === "computer-use")))
+      .catch(() => undefined)
+  void read()
+  const toggle = async (on: boolean) => {
+    props.onError("")
+    const res = await fetch("/localcode/plugins/enable", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ key: "computer-use", on }),
+    }).catch(() => undefined)
+    if (!res) return props.onError(UNREACHABLE)
+    const body = (await res.json().catch(() => ({}))) as { error?: string }
+    if (!res.ok || body.error) props.onError(friendlyError(body.error ?? `error ${res.status}`))
+    await read()
+  }
+  return (
+    <Show when={plugin()}>
+      {(p) => (
+        <SettingsRow
+          title={p().name}
+          description={
+            p().installed
+              ? `${p().summary}${p().enabled && p().detail && p().detail !== "Ready." ? ` ${p().detail} on your Mac.` : ""}`
+              : "Not installed. Install it in LocalCode on your Mac (Settings, Plugins): it needs macOS permissions granted there."
+          }
+        >
+          <Show when={p().installed}>
+            <div data-action="localcode-computer-use">
+              <Switch checked={p().enabled === true} disabled={p().busy} onChange={(on) => void toggle(on)} />
+            </div>
+          </Show>
+        </SettingsRow>
+      )}
+    </Show>
+  )
+}
 
 export function LocalCodePermissions(props: { fallback: JSX.Element }) {
   const [available] = createResource(localcodeAvailable)
@@ -102,6 +149,9 @@ export function LocalCodePermissions(props: { fallback: JSX.Element }) {
                   <Switch checked={s().experimental === true} onChange={(on) => change({ experimental: on })} />
                 </div>
               </SettingsRow>
+            </Show>
+            <Show when={s().experimental}>
+              <ComputerUse onError={setError} />
             </Show>
             <SettingsRow
               title="Create a support report"

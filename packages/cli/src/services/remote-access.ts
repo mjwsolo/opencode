@@ -190,9 +190,9 @@ const ALLOWED_WRITES = [/^\/api\/experimental\/mcp\/[^/]+\/(connect|disconnect)$
 // importing MCP servers and skills already on this Mac. Never its port, models folder or voice. The phone never sees the supervisor's token.
 // The model server's status, start, stop and API port (/server) too; its API key never leaves the Mac.
 const CONTROL_GET =
-  /^\/localcode\/(status|catalog|quants|hf\/search|progress|bench|bench\/history|import\/detect|server)$/
+  /^\/localcode\/(status|catalog|quants|hf\/search|progress|bench|bench\/history|import\/detect|server|plugins)$/
 const CONTROL_POST =
-  /^\/localcode\/(select|cancel|vision\/install|bench|bench\/cancel|bench\/history\/delete|import\/apply|server\/start|server\/stop|server\/port|support\/report)$/
+  /^\/localcode\/(select|cancel|vision\/install|plugins\/enable|bench|bench\/cancel|bench\/history\/delete|import\/apply|server\/start|server\/stop|server\/port|support\/report)$/
 const CONTROL_BODY_LIMIT = 16 * 1024
 
 /** The session switches the phone can read and change, as /permissions and /skills do on the Mac. */

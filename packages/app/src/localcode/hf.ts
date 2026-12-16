@@ -21,23 +21,14 @@ export function countLabel(n: number) {
   return String(n)
 }
 
-/** Section of a search result: catalog models first, then ones that should run, then the rest. */
-export function hfCategory(status: HfStatus) {
-  return status === "verified" ? "In LocalCode's list" : status === "community" ? "Community, not verified" : "Will not run here"
+/** The tag at the end of a result row, as on the Mac: results keep Hugging Face's relevance order. */
+export function hfTag(status: HfStatus) {
+  return status === "blocked" ? "Unsupported" : status === "verified" ? "Verified" : ""
 }
 
-const order: Record<HfStatus, number> = { verified: 0, community: 1, blocked: 2 }
-
-/** Results in sections (verified, community, blocked), keeping Hugging Face's relevance order inside each. */
-export function hfSections(results: readonly HfResult[]) {
-  const sections: { title: string; results: HfResult[] }[] = []
-  for (const r of [...results].sort((a, b) => (order[a.status] ?? 2) - (order[b.status] ?? 2))) {
-    const title = hfCategory(r.status)
-    const last = sections[sections.length - 1]
-    if (last?.title === title) last.results.push(r)
-    else sections.push({ title, results: [r] })
-  }
-  return sections
+/** The result row's second line, as on the Mac: size class and downloads. */
+export function hfDescription(r: HfResult) {
+  return [r.params, r.downloads ? "↓ " + countLabel(r.downloads) : ""].filter(Boolean).join(" · ")
 }
 
 /** Several repos share a model name (the maker's own, bartowski's, ...), so community rows name the repo. */

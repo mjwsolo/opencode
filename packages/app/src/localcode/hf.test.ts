@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { countLabel, hfCategory, hfRowName, hfSections, type HfResult } from "./hf"
+import { countLabel, hfDescription, hfRowName, hfTag, type HfResult } from "./hf"
 
 const row = (repo: string, status: HfResult["status"]): HfResult => ({
   repo,
@@ -17,24 +17,12 @@ describe("Hugging Face search rows on the phone", () => {
     expect(countLabel(18_000_000)).toBe("18M")
   })
 
-  test("section names", () => {
-    expect(hfCategory("verified")).toBe("In LocalCode's list")
-    expect(hfCategory("community")).toBe("Community, not verified")
-    expect(hfCategory("blocked")).toBe("Will not run here")
-  })
-
-  test("verified first, then community, then blocked, relevance order kept inside each", () => {
-    const sections = hfSections([
-      row("a/blocked-1", "blocked"),
-      row("b/community-1", "community"),
-      row("c/verified-1", "verified"),
-      row("d/community-2", "community"),
-      row("e/blocked-2", "blocked"),
-    ])
-    expect(sections.map((s) => s.title)).toEqual(["In LocalCode's list", "Community, not verified", "Will not run here"])
-    expect(sections[1]!.results.map((r) => r.repo)).toEqual(["b/community-1", "d/community-2"])
-    expect(sections[2]!.results.map((r) => r.repo)).toEqual(["a/blocked-1", "e/blocked-2"])
-    expect(hfSections([])).toEqual([])
+  test("tags and second line, as on the Mac", () => {
+    expect(hfTag("verified")).toBe("Verified")
+    expect(hfTag("community")).toBe("")
+    expect(hfTag("blocked")).toBe("Unsupported")
+    expect(hfDescription({ ...row("a/b", "community"), params: "7B", downloads: 1_240_000 })).toBe("7B · ↓ 1.2M")
+    expect(hfDescription({ ...row("a/b", "community"), params: "", downloads: 0 })).toBe("")
   })
 
   test("community rows name the repo, verified rows the catalog name", () => {

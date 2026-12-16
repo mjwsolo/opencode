@@ -5,7 +5,8 @@
 import { Button } from "@opencode/ui/button"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { load } from "./load"
-import { countLabel, hfRowName, hfSections, type HfResult } from "./hf"
+import { hfDescription, hfRowName, hfTag, type HfResult } from "./hf"
+import { groupState, pickerSections } from "./picker"
 import type { ThinkingSetting } from "./thinking"
 import { friendlyError, httpError, UNREACHABLE } from "./errors"
 import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
@@ -46,6 +47,8 @@ type Group = {
   hf_repo?: string
   /** A Hugging Face repo outside LocalCode's list: it runs, but is not verified. */
   community?: boolean
+  /** "official" (LocalCode's supported list) or "community" (curated picks and community files on disk). */
+  section?: string
 }
 type Quant = {
   filename: string
@@ -288,7 +291,7 @@ export function DialogLocalCode(props: {
               bench: "Benchmark",
               server: "Model server",
               import: props.importKind === "skill" ? "Import skills" : "Import MCP servers",
-              models: "Models",
+              models: "Select a model",
               search: "Search Hugging Face",
               versions: view().type === "versions" ? (view() as { group: Group }).group.display_name : "",
             }[view().type]
@@ -423,54 +426,45 @@ export function DialogLocalCode(props: {
                   <span class="text-v2-text-text-muted">{gb(status()?.vision_size_gb)}</span>
                 </button>
               </Show>
-              <div class="flex flex-col">
-                <For each={catalog()?.groups ?? []} fallback={<span class="text-v2-text-text-muted">{catalog.error ? String(catalog.error) : "Loading…"}</span>}>
-                  {(group) => (
-                    <button
-                      type="button"
-                      data-action="localcode-group"
-                      class="flex min-h-12 items-center gap-3 border-b border-v2-border-border-muted px-1 py-2 text-start last:border-b-0"
-                      onClick={() => setView({ type: "versions", group })}
-                    >
-                      <span class="flex min-w-0 flex-1 flex-col">
-                        <span class="truncate text-v2-text-text-base">
-                          {group.display_name}
-                          {group.recommended ? " ★" : ""}
-                        </span>
-                        <span class="truncate text-[13px] text-v2-text-text-muted">
-                          {[
-                            group.maker,
-                            ...(group.community ? ["Community"] : []),
-                            group.vision === "ready" || group.vision === "included"
-                              ? "Text & Images"
-                              : group.vision === "download"
-                                ? `Text & Images +${(group.vision_size_gb ?? 0).toFixed(1)} GB`
-                                : "Text",
-                          ].join(" · ")}
-                        </span>
-                      </span>
-                      <span class="shrink-0 text-[13px] text-v2-text-text-muted">
-                        {group.downloading
-                          ? progress(group.pct)
-                          : group.loaded || group.current
-                            ? "Loaded"
-                            : group.installed_count
-                              ? `${group.installed_count} downloaded`
-                              : ""}
-                      </span>
-                    </button>
+              {/* The Mac picker's sections, in its order and words: On this Mac, Available (LocalCode's supported
+                  models), Community, then Manage with Search Hugging Face. */}
+              <Show when={catalog()?.groups.length} fallback={<span class="text-v2-text-text-muted">{catalog.error ? String(catalog.error) : "Loading…"}</span>}>
+                <For each={pickerSections(catalog()?.groups ?? [])}>
+                  {(section) => (
+                    <div data-slot="localcode-section" class="flex flex-col">
+                      <span class="px-1 pt-2 text-[13px] font-semibold text-v2-text-text-base">{section.title}</span>
+                      <For each={section.groups}>
+                        {(group) => (
+                          <button
+                            type="button"
+                            data-action="localcode-group"
+                            class="flex min-h-12 items-center gap-3 border-b border-v2-border-border-muted px-1 py-2 text-start last:border-b-0"
+                            onClick={() => setView({ type: "versions", group })}
+                          >
+                            <span class="flex min-w-0 flex-1 flex-col">
+                              <span class="truncate text-v2-text-text-base">{group.display_name}</span>
+                              <Show when={groupState(group)}>
+                                <span class="truncate text-[13px] text-v2-text-text-muted">{groupState(group)}</span>
+                              </Show>
+                            </span>
+                          </button>
+                        )}
+                      </For>
+                    </div>
                   )}
                 </For>
-              </div>
-              <button
-                type="button"
-                data-action="localcode-hf-search"
-                class="flex min-h-12 flex-col rounded-[8px] bg-v2-background-bg-layer-02 px-3 py-2 text-start"
-                onClick={() => setView({ type: "search" })}
-              >
-                <span class="text-v2-text-text-base">Search Hugging Face</span>
-                <span class="text-[13px] text-v2-text-text-muted">Any GGUF model. Community models are not verified.</span>
-              </button>
+                <div data-slot="localcode-section" class="flex flex-col">
+                  <span class="px-1 pt-2 text-[13px] font-semibold text-v2-text-text-base">Manage</span>
+                  <button
+                    type="button"
+                    data-action="localcode-hf-search"
+                    class="flex min-h-12 items-center gap-3 px-1 py-2 text-start"
+                    onClick={() => setView({ type: "search" })}
+                  >
+                    <span class="flex-1 text-v2-text-text-base">Search Hugging Face…</span>
+                  </button>
+                </div>
+              </Show>
               <Button variant="ghost" size="large" data-action="localcode-bench" onClick={() => setView({ type: "bench" })}>
                 Benchmark this model
               </Button>
@@ -604,14 +598,12 @@ function Versions(props: { group: Group; onPick: (q: Quant) => void; onBack: () 
           </Show>
           <Show when={!quants()?.quants.length}>
             <span class="px-1 text-v2-text-text-muted">
-              {quants()?.listing ? "Reading model files…" : "No standalone GGUF weights found."}
+              {quants()?.listing ? "Reading model files…" : "No compatible GGUF files."}
             </span>
           </Show>
-          <span class="px-1 pt-2 text-[13px] text-v2-text-text-muted">★ recommended · max = largest that fits</span>
           <Show when={community()}>
-            <span data-slot="localcode-community-note" class="px-1 text-[13px] text-v2-text-text-muted">
-              Community model from huggingface.co/{props.group.hf_repo}. Not verified by LocalCode: its file is checked
-              before downloading.
+            <span data-slot="localcode-community-note" class="px-1 pt-2 text-[13px] text-v2-text-text-muted">
+              Community · Unverified
             </span>
           </Show>
         </Show>
@@ -646,7 +638,10 @@ function HfSearch(props: {
     (q) => get<{ results: HfResult[]; error?: string }>(`/hf/search?q=${encodeURIComponent(q)}`),
   )
   const error = () => found.error ?? found()?.error
-  const sections = () => (asked() ? hfSections(found()?.results ?? []) : [])
+  // Hugging Face's relevance order, as on the Mac: new releases can outrank older popular repos.
+  const results = () => (asked() ? (found()?.results ?? []) : [])
+  // A result that will not run here says why when tapped (the Mac shows it as a message).
+  const [why, setWhy] = createSignal<string>()
   return (
     <div class="flex flex-col gap-1">
       <input
@@ -656,7 +651,7 @@ function HfSearch(props: {
         autocapitalize="off"
         autocorrect="off"
         spellcheck={false}
-        placeholder="Model name, for example qwen coder"
+        placeholder="Model name"
         class="rounded-[6px] border border-v2-border-border-muted bg-v2-background-bg-base px-2 py-2 text-[16px] text-v2-text-text-base"
         value={typed()}
         onInput={(event) => type(event.currentTarget.value)}
@@ -669,7 +664,7 @@ function HfSearch(props: {
       <Switch>
         <Match when={!asked()}>
           <span class="px-1 pt-1 text-[13px] text-v2-text-text-muted">
-            Any GGUF model on Hugging Face. Community models are not verified by LocalCode.
+            Model name, for example: granite, qwen coder, mistral
           </span>
         </Match>
         <Match when={found.loading}>
@@ -680,36 +675,34 @@ function HfSearch(props: {
             {String(error())}
           </span>
         </Match>
-        <Match when={!sections().length}>
-          <span class="px-1 pt-1 text-v2-text-text-muted">No GGUF models found.</span>
+        <Match when={!results().length}>
+          <span class="px-1 pt-1 text-v2-text-text-muted">No GGUF models found. Change the name to search again.</span>
         </Match>
         <Match when={true}>
-          <For each={sections()}>
-            {(section) => (
-              <>
-                <span class="px-1 pt-2 text-[13px] font-semibold text-v2-text-text-base">{section.title}</span>
-                <For each={section.results}>
-                  {(r) => (
-                    <button
-                      type="button"
-                      data-action="localcode-hf-result"
-                      disabled={r.status === "blocked"}
-                      class="flex min-h-12 items-center gap-3 border-b border-v2-border-border-muted px-1 py-2 text-start last:border-b-0 disabled:opacity-60"
-                      onClick={() => props.onOpen(r)}
-                    >
-                      <span class="flex min-w-0 flex-1 flex-col">
-                        <span class="break-words text-v2-text-text-base">{hfRowName(r)}</span>
-                        <span class="text-[13px] text-v2-text-text-muted">
-                          {r.status === "blocked" && r.reason
-                            ? r.reason
-                            : [r.params, r.architecture].filter(Boolean).join(" · ")}
-                        </span>
-                      </span>
-                      <span class="shrink-0 text-[13px] text-v2-text-text-muted">{countLabel(r.downloads ?? 0)} downloads</span>
-                    </button>
-                  )}
-                </For>
-              </>
+          <span class="px-1 pt-2 text-[13px] font-semibold text-v2-text-text-base">Hugging Face · “{asked()}”</span>
+          <For each={results()}>
+            {(r) => (
+              <button
+                type="button"
+                data-action="localcode-hf-result"
+                class="flex min-h-12 flex-col border-b border-v2-border-border-muted px-1 py-2 text-start last:border-b-0"
+                onClick={() => (r.status === "blocked" ? setWhy(why() === r.repo ? undefined : r.repo) : props.onOpen(r))}
+              >
+                <span class="flex w-full items-center gap-3">
+                  <span class="flex min-w-0 flex-1 flex-col">
+                    <span class="break-words text-v2-text-text-base">{hfRowName(r)}</span>
+                    <Show when={hfDescription(r)}>
+                      <span class="text-[13px] text-v2-text-text-muted">{hfDescription(r)}</span>
+                    </Show>
+                  </span>
+                  <span class="shrink-0 text-[13px] text-v2-text-text-muted">{hfTag(r.status)}</span>
+                </span>
+                <Show when={why() === r.repo}>
+                  <span class="text-[13px] text-v2-text-feedback-danger-base">
+                    {r.reason || "This model will not run here."}
+                  </span>
+                </Show>
+              </button>
             )}
           </For>
         </Match>

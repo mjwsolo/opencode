@@ -1,6 +1,7 @@
 // Images on the phone, as on the Mac: a model downloads with its image support, and when an image is added while the
 // loaded model has none yet, LocalCode offers it with its size (the Mac's image guard and /vision). Nothing downloads
 // without the tap; until then the image goes to the model as a file it cannot see.
+import { statusPoller } from "./status-poll"
 import { Button } from "@opencode/ui/button"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
@@ -22,8 +23,9 @@ const asked = new Set<string>()
 export async function offerVision(dialog: ReturnType<typeof useDialog>) {
   const { localcodeAvailable } = await import("./sheet")
   if (!(await localcodeAvailable())) return
-  const st = await fetch("/localcode/status", { credentials: "same-origin", cache: "no-store" })
-    .then((res) => (res.ok ? (res.json() as Promise<VisionStatus>) : undefined))
+  const st = await statusPoller
+    .refresh()
+    .then((res) => res as VisionStatus)
     .catch(() => undefined)
   if (!st?.current || st.vision || asked.has(st.current)) return
   asked.add(st.current)

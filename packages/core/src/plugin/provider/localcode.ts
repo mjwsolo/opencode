@@ -1,6 +1,6 @@
 import { define } from "@opencode/plugin/effect/plugin"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
-import { Duration, Effect, type JsonSchema } from "effect"
+import { Effect, type JsonSchema } from "effect"
 import { Model } from "../../model.js"
 import { LocalContext } from "../../session/local-context.js"
 import type { PluginInternal } from "../internal.js"
@@ -38,6 +38,103 @@ export async function readStatus(): Promise<Status | undefined> {
     return undefined
   }
 }
+
+export const STATUS_FAST_MS = 1_000
+export const STATUS_STEADY_MIN_MS = 2_000
+export const STATUS_STEADY_MAX_MS = 6_000
+export const STATUS_FAIL_MAX_MS = 10_000
+
+/**
+ * The wait before the next /status read: once a second while a model loads or downloads, doubling
+ * from 2 s to 6 s while nothing changes (back to 2 s on any change), backing off while the
+ * supervisor does not answer.
+ */
+export function nextStatusDelay(input: { previous: number; status: Status | undefined; changed: boolean }) {
+  if (input.status?.state === "loading" || input.status?.state === "downloading") return STATUS_FAST_MS
+  if (input.changed) return STATUS_STEADY_MIN_MS
+  const cap = input.status ? STATUS_STEADY_MAX_MS : STATUS_FAIL_MAX_MS
+  return Math.min(cap, Math.max(STATUS_STEADY_MIN_MS, input.previous * 2))
+}
+
+/**
+ * One /status reader per process, shared by every plugin instance (one per Location): one request
+ * at a time, reads only while someone waits for a change, and waiters wake only when the answer
+ * changes.
+ */
+export function createStatusFeed(
+  read: () => Promise<Status | undefined> = readStatus,
+  timers: { set: (run: () => void, ms: number) => unknown; clear: (timer: unknown) => void } = {
+    set: (run, ms) => {
+      const timer = setTimeout(run, ms)
+      timer.unref?.()
+      return timer
+    },
+    clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+  },
+) {
+  let version = 0
+  let key: string | undefined
+  let last: Status | undefined
+  let inflight: Promise<void> | undefined
+  let timer: unknown
+  let delay = STATUS_STEADY_MIN_MS
+  const waiters = new Set<() => void>()
+
+  const poll = (): Promise<void> => {
+    inflight ??= read()
+      .catch(() => undefined)
+      .then((status) => {
+        const next = JSON.stringify(status ?? null)
+        const changed = next !== key
+        if (changed) {
+          key = next
+          last = status
+          version++
+          const woken = [...waiters]
+          waiters.clear()
+          for (const wake of woken) wake()
+        }
+        delay = nextStatusDelay({ previous: delay, status, changed })
+      })
+      .finally(() => {
+        inflight = undefined
+        if (waiters.size > 0 && timer === undefined)
+          timer = timers.set(() => {
+            timer = undefined
+            void poll()
+          }, delay)
+      })
+    return inflight
+  }
+
+  return {
+    /** The current answer, read now if none was read yet. */
+    async current() {
+      if (version === 0) await poll()
+      return { status: last, version }
+    },
+    /** Resolves with the next answer that differs from the one at `since`; `cancel` stops waiting. */
+    changed(since: number, onChange: (value: { status: Status | undefined; version: number }) => void) {
+      if (version > since) {
+        onChange({ status: last, version })
+        return () => {}
+      }
+      const wake = () => onChange({ status: last, version })
+      waiters.add(wake)
+      if (!inflight && timer === undefined) timer = timers.set(() => ((timer = undefined), void poll()), delay)
+      return () => {
+        waiters.delete(wake)
+        if (waiters.size === 0 && timer !== undefined) {
+          timers.clear(timer)
+          timer = undefined
+        }
+      }
+    },
+  }
+}
+
+let feed: ReturnType<typeof createStatusFeed> | undefined
+const statusFeed = () => (feed ??= createStatusFeed())
 
 /** The loaded model's capabilities and the context the server really gives each request. */
 export function loaded(status: Status | undefined) {
@@ -222,8 +319,9 @@ export const LocalCodeProviderPlugin = define({
     )
 
     if (!controlURL()) return
-    const refresh = Effect.fn("LocalCodeProvider.refresh")(function* () {
-      const status = loaded(yield* Effect.promise(readStatus))
+    const shared = statusFeed()
+    const take = Effect.fn("LocalCodeProvider.refresh")(function* (next: Status | undefined) {
+      const status = loaded(next)
       const key = JSON.stringify(status ?? null)
       if (key === state.key) return
       state.key = key
@@ -231,11 +329,20 @@ export const LocalCodeProviderPlugin = define({
       if (status) state.seen.add(status.alias)
       yield* ctx.model.reload()
     })
-    // Know the loaded model before the first request (readStatus times out after 1.5 s), then a
-    // short poll of the local supervisor keeps the model list in step with the picker.
-    yield* refresh().pipe(Effect.ignore)
-    yield* Effect.sleep(Duration.seconds(2)).pipe(
-      Effect.andThen(refresh().pipe(Effect.ignore)),
+    // Know the loaded model before the first request (readStatus times out after 1.5 s), then follow
+    // the process's one /status reader, so the model list keeps in step with the picker.
+    const first = yield* Effect.promise(() => shared.current())
+    yield* take(first.status).pipe(Effect.ignore)
+    let seen = first.version
+    const next = Effect.callback<{ status: Status | undefined; version: number }>((resume) => {
+      const cancel = shared.changed(seen, (value) => resume(Effect.succeed(value)))
+      return Effect.sync(cancel)
+    })
+    yield* next.pipe(
+      Effect.flatMap((value) => {
+        seen = value.version
+        return take(value.status).pipe(Effect.ignore)
+      }),
       Effect.forever,
       Effect.forkScoped,
     )

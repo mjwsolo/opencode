@@ -1,6 +1,20 @@
 import { describe, expect, test } from "bun:test"
 import { WebSearchDuckDuckGo } from "../../src/plugin/websearch/duckduckgo"
-import { inputs, loaded, localTitle, localToolSchema, pinSideRequest, variants } from "../../src/plugin/provider/localcode"
+import {
+  createStatusFeed,
+  inputs,
+  loaded,
+  localTitle,
+  localToolSchema,
+  nextStatusDelay,
+  pinSideRequest,
+  STATUS_FAIL_MAX_MS,
+  STATUS_FAST_MS,
+  STATUS_STEADY_MAX_MS,
+  STATUS_STEADY_MIN_MS,
+  variants,
+  type Status,
+} from "../../src/plugin/provider/localcode"
 import { LocalContext } from "../../src/session/local-context"
 import { LocalCodeTools } from "../../src/plugin/provider/localcode-tools"
 
@@ -139,5 +153,69 @@ describe("LocalCodeTools.lean", () => {
     const tool = { description: "custom", input: { type: "object", properties: {} } as unknown }
     LocalCodeTools.lean("my_mcp_tool", tool)
     expect(tool.description).toBe("custom")
+  })
+})
+
+describe("the shared supervisor status reader", () => {
+  const harness = (answers: (Status | undefined)[]) => {
+    const timers: { run: () => void; ms: number }[] = []
+    let calls = 0
+    let open = 0
+    let maxOpen = 0
+    const feed = createStatusFeed(
+      async () => {
+        calls++
+        open++
+        maxOpen = Math.max(maxOpen, open)
+        await Promise.resolve()
+        open--
+        return answers.length > 1 ? answers.shift() : answers[0]
+      },
+      {
+        set: (run, ms) => {
+          const t = { run, ms }
+          timers.push(t)
+          return t
+        },
+        clear: (t) => timers.splice(timers.indexOf(t as never), 1),
+      },
+    )
+    const tick = async () => {
+      timers.shift()?.run()
+      for (let i = 0; i < 10; i++) await Promise.resolve()
+    }
+    return { feed, timers, tick, calls: () => calls, maxOpen: () => maxOpen }
+  }
+
+  test("plugin instances share reads and wake only on a change", async () => {
+    const ready = { current: "a", state: "ready" }
+    const h = harness([ready, ready, ready, { current: "b", state: "ready" }])
+    const [one, two] = await Promise.all([h.feed.current(), h.feed.current()])
+    expect(h.calls()).toBe(1)
+    expect(one.version).toBe(two.version)
+    const woken: string[] = []
+    h.feed.changed(one.version, (v) => woken.push("one:" + v.status?.current))
+    h.feed.changed(two.version, (v) => woken.push("two:" + v.status?.current))
+    expect(h.timers.length).toBe(1)
+    await h.tick()
+    await h.tick()
+    expect(woken).toEqual([])
+    await h.tick()
+    expect(woken).toEqual(["one:b", "two:b"])
+    expect(h.calls()).toBe(4)
+    expect(h.maxOpen()).toBe(1)
+  })
+
+  test("slower while steady, fast while loading, no reads once nobody waits", async () => {
+    const h = harness([{ state: "loading" }, { state: "loading" }, { state: "ready", current: "a" }])
+    const first = await h.feed.current()
+    const cancel = h.feed.changed(first.version, () => {})
+    expect(h.timers[0]!.ms).toBe(STATUS_FAST_MS)
+    cancel()
+    expect(h.timers.length).toBe(0)
+    expect(nextStatusDelay({ previous: 2_000, status: { state: "ready" }, changed: false })).toBe(4_000)
+    expect(nextStatusDelay({ previous: 4_000, status: { state: "ready" }, changed: false })).toBe(STATUS_STEADY_MAX_MS)
+    expect(nextStatusDelay({ previous: 6_000, status: undefined, changed: false })).toBe(STATUS_FAIL_MAX_MS)
+    expect(nextStatusDelay({ previous: 6_000, status: { state: "ready" }, changed: true })).toBe(STATUS_STEADY_MIN_MS)
   })
 })

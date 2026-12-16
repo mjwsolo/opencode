@@ -9,7 +9,7 @@ import { createEffect, createSignal, onCleanup, Show } from "solid-js"
 import type { ModelSelection } from "@/providers/models/selection"
 import { modelNotice, type ModelState } from "./errors"
 import { detectPhone, onPhone, reachMac } from "./phone"
-import { noteStatus } from "./loaded"
+import { statusPoller, type PolledStatus, type Watcher } from "./status-poll"
 
 export function LocalCodeModelNotice(props: { model?: ModelSelection }) {
   const dialog = useDialog()
@@ -19,7 +19,6 @@ export function LocalCodeModelNotice(props: { model?: ModelSelection }) {
   const [unreachable, setUnreachable] = createSignal(false)
   const [since, setSince] = createSignal<number>()
   const [now, setNow] = createSignal(Date.now())
-  let failures = 0
   let misses = 0
   let probing = false
 
@@ -36,37 +35,33 @@ export function LocalCodeModelNotice(props: { model?: ModelSelection }) {
       .finally(() => (probing = false))
   }
 
-  const read = () =>
-    // A sleeping Mac never answers at all, so the poll gives up after a few seconds instead of hanging.
-    fetch("/localcode/status", { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(5000) })
-      .then((res) => (res.ok ? (res.json() as Promise<ModelState>) : Promise.reject(new Error(String(res.status)))))
-      .then(
-        (next) => {
-          failures = 0
-          setUnreachable(false)
-          setSt(next)
-          // The composer follows the Mac's loaded model, switched here, on the Mac or in another window (loaded.ts).
-          noteStatus(next)
-        },
-        // One missed poll is a hiccup; two in a row is a Mac that cannot be reached.
-        () => setUnreachable(++failures >= 2),
-      )
+  // The Mac's model manager, through the page's one status reader (status-poll.ts): one request at a time, none while
+  // the page is hidden, fast only while something changes. One missed read is a hiccup; two in a row is a Mac that
+  // cannot be reached.
+  const watcher = {
+    next: (next: ModelState) => {
+      setUnreachable(false)
+      setSt(next)
+    },
+    fail: (failures: number) => setUnreachable(failures >= 2),
+  }
+  let stop: (() => void) | undefined
+  onCleanup(() => stop?.())
 
   void detectPhone()
   void import("./sheet").then(({ localcodeAvailable }) =>
     localcodeAvailable().then((ok) => {
       setModels(ok)
-      if (ok) void read()
+      if (ok) stop = statusPoller.watch(watcher as Watcher<PolledStatus>)
     }),
   )
+  // The clock for "Loading… 12 s", and the reachability probe on a phone without the model manager.
   const timer = setInterval(() => {
-    setNow(Date.now())
-    if (!on()) return
-    // Faster while something is changing, slower while all is well.
-    const busy = (models() && st()?.state !== "ready") || unreachable()
-    if (!busy && Math.round(Date.now() / 1000) % 6 !== 0) return
-    if (models()) void read()
-    else probe()
+    const hidden = document.visibilityState === "hidden"
+    if (!hidden && st()?.state === "loading") setNow(Date.now())
+    if (models() || !on() || hidden) return
+    if (!unreachable() && Math.round(Date.now() / 1000) % 6 !== 0) return
+    probe()
   }, 1000)
   onCleanup(() => clearInterval(timer))
   createEffect(() => {

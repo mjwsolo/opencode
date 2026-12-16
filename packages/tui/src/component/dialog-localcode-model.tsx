@@ -8,7 +8,7 @@
  * port; progress is shown as toasts and the session's model is switched once the server reports
  * ready and the runtime lists the alias.
  */
-import { createMemo, createResource, createSignal, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount, Show } from "solid-js"
 import { useTerminalDimensions } from "@opentui/solid"
 import { DialogSelect } from "../ui/dialog-select"
 import { DialogPrompt } from "../ui/dialog-prompt"
@@ -26,13 +26,13 @@ import {
   controlFetch,
   getJSON,
   refreshSupervisor,
+  readSupervisor,
   modelChangeQueue,
   postJSON,
   setLastStatus,
   lastStatus,
   setQueuedModel,
   LOCALCODE_PROVIDER_ID,
-  type Status,
 } from "../util/localcode"
 
 type Group = {
@@ -97,18 +97,26 @@ const pctLabel = (pct: number | null | undefined) => (pct != null ? `${Math.roun
 // replace or clear it ourselves, so a flag says whether to step back.
 let escapeStepsBack = true
 
-/** Re-fetch a resource every second while a download runs, so rows show live progress. */
+/**
+ * Re-fetch a resource while a download or load runs, so rows show live progress. Follows the
+ * process's shared /status reader (util/localcode.ts), which reads once a second while something
+ * changes; only a listing in progress needs its own timer.
+ */
 function pollWhileDownloading(refetch: () => void, listing = () => false) {
-  onMount(() => {
-    let active = false
-    const timer = setInterval(async () => {
-      try {
-        const st = await getJSON<Status>("/status")
-        const next = st.state === "downloading" || st.state === "loading" || !!backgroundDownload(st) || listing()
+  let active = false
+  createEffect(
+    on(
+      lastStatus,
+      (st) => {
+        const next = !!st && (st.state === "downloading" || st.state === "loading" || !!backgroundDownload(st))
         if (next || active) refetch()
         active = next
-      } catch {}
-    }, 1000)
+      },
+      { defer: true },
+    ),
+  )
+  onMount(() => {
+    const timer = setInterval(() => listing() && refetch(), 1000)
     onCleanup(() => clearInterval(timer))
   })
 }
@@ -484,13 +492,9 @@ export function DialogLocalcodeQuant(props: { group: Group }) {
         void import("./localcode-vision").then((m) => m.visionHint(toast))
         return
       }
-      let st: Status
-      try {
-        st = await getJSON<Status>("/status")
-      } catch {
-        return
-      }
-      setLastStatus(st)
+      // Through the shared reader, fresh so an answer from before the switch is never taken for it.
+      const st = await readSupervisor({ fresh: true })
+      if (!st) return
       const line =
         st.state === "downloading"
           ? `Downloading… ${st.pct != null ? Math.round(st.pct) + "%" : ""}`

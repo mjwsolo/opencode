@@ -86,7 +86,9 @@ export const setQueuedModel = (value: string | undefined) => setQueuedModelSigna
 
 // Supervisor readiness, cached so synchronous render and submit paths can read it.
 // Without a control URL (plain config setups) the answer is always "loaded".
-const [status, setStatus] = createSignal<Status>()
+// The signal only changes when the answer does: a new object every poll re-ran every reader
+// (the model list, the logo, the prompt) for nothing.
+const [status, setStatus] = createSignal<Status | undefined>(undefined, { equals: (a, b) => sameStatus(a, b) })
 export const lastStatus = status
 const [importHint, setImportHint] = createSignal<string>()
 export const pendingImportHint = importHint
@@ -95,19 +97,106 @@ const takeStatus = (value: Status | undefined) => {
   if (value?.import_hint) setImportHint(value.import_hint)
   setStatus(value)
 }
-export const setLastStatus = (value: Status | undefined) => takeStatus(value)
+export const setLastStatus = (value: Status | undefined) => {
+  takeStatus(value)
+  // Something was just started here (a switch, a download): follow it closely.
+  poll.hurry()
+}
 export const benchRunning = () => !!status()?.bench_running
 
-let watching = false
+export function sameStatus(a: Status | undefined, b: Status | undefined) {
+  return a === b || (a !== undefined && b !== undefined && JSON.stringify(a) === JSON.stringify(b))
+}
+
+export const POLL_FAST_MS = 1_000
+export const POLL_STEADY_MIN_MS = 2_000
+export const POLL_STEADY_MAX_MS = 8_000
+export const POLL_FAIL_MAX_MS = 10_000
+
+/** Something on the supervisor is changing, so the next answer is worth having soon. */
+export function statusChanging(st: Status | undefined) {
+  return st?.state === "loading" || st?.state === "downloading" || !!st?.bench_running || !!backgroundDownload(st)
+}
+
+/**
+ * The wait before the next /status read: once a second while something changes, doubling from 2 s
+ * to 8 s while nothing does (back to 2 s on any change), and backing off while the supervisor does
+ * not answer.
+ */
+export function nextPollDelay(input: { previous: number; busy: boolean; changed: boolean; failures: number }) {
+  if (input.busy) return POLL_FAST_MS
+  if (input.failures > 0) return Math.min(POLL_FAIL_MAX_MS, POLL_STEADY_MIN_MS * 2 ** (input.failures - 1))
+  if (input.changed) return POLL_STEADY_MIN_MS
+  return Math.min(POLL_STEADY_MAX_MS, Math.max(POLL_STEADY_MIN_MS, input.previous * 2))
+}
+
+/**
+ * This process's one /status reader: one request at a time, shared by every caller. One missed
+ * read is a hiccup (a busy supervisor can take over 1.5 s); two in a row means it is gone.
+ */
+export function createStatusPoller(fetchStatus: () => Promise<Status> = () => getJSON<Status>("/status?hint=1")) {
+  let inflight: Promise<Status | undefined> | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let delay = POLL_STEADY_MIN_MS
+  let failures = 0
+  let running = false
+  const schedule = (ms: number) => {
+    if (timer) clearTimeout(timer)
+    timer = undefined
+    if (!running) return
+    timer = setTimeout(() => {
+      timer = undefined
+      void read()
+    }, ms)
+    timer.unref?.()
+  }
+  const read = (opts: { fresh?: boolean } = {}): Promise<Status | undefined> => {
+    // Fresh: a read already on its way may have left before a change made here; wait for it and read again.
+    if (opts.fresh && inflight) return inflight.then(() => read())
+    inflight ??= fetchStatus()
+      .then(
+        (value) => {
+          failures = 0
+          const changed = !sameStatus(status(), value)
+          takeStatus(value)
+          delay = nextPollDelay({ previous: delay, busy: statusChanging(value) || !!queuedModel(), changed, failures })
+          return value
+        },
+        () => {
+          failures++
+          if (failures >= 2) setStatus(undefined)
+          delay = nextPollDelay({ previous: delay, busy: false, changed: false, failures })
+          return status()
+        },
+      )
+      .finally(() => {
+        inflight = undefined
+        schedule(delay)
+      })
+    return inflight
+  }
+  return {
+    start() {
+      if (running) return
+      running = true
+      void read()
+    },
+    read,
+    hurry() {
+      if (running && !inflight) schedule(POLL_FAST_MS)
+    },
+  }
+}
+const poll = createStatusPoller()
+
 export function watchSupervisor() {
-  if (watching || !controlUrl()) return
-  watching = true
-  const tick = () =>
-    getJSON<Status>("/status?hint=1")
-      .then(takeStatus)
-      .catch(() => setStatus(undefined))
-  void tick()
-  setInterval(tick, 2000).unref?.()
+  if (!controlUrl()) return
+  poll.start()
+}
+
+/** /status now, sharing a read already on its way (see `fresh`), and the shared cache updated. */
+export function readSupervisor(opts: { fresh?: boolean } = {}) {
+  return poll.read(opts)
 }
 
 export const modelChanging = () =>
@@ -132,9 +221,7 @@ export function supervisorLine() {
 
 export async function refreshSupervisor() {
   if (!controlUrl()) return
-  await getJSON<Status>("/status?hint=1")
-    .then(takeStatus)
-    .catch(() => setStatus(undefined))
+  await poll.read()
 }
 
 /** A model file name as people say it: "gemma-4-12b-it-UD-Q5_K_XL" -> "Gemma 4 12B (Q5)". */

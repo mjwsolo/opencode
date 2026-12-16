@@ -10,7 +10,7 @@ import { groupState, pickerSections, type PendingDownload } from "./picker"
 import { DownloadsList } from "./downloads"
 import type { ThinkingSetting } from "./thinking"
 import { friendlyError, httpError, UNREACHABLE } from "./errors"
-import { noteStatus } from "./loaded"
+import { statusPoller, type PolledStatus, type Watcher } from "./status-poll"
 import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 import { createEffect, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js"
 import type { ModelSelection } from "@/providers/models/selection"
@@ -115,12 +115,11 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 
 const get = <T,>(path: string) => call<T>(path)
 
-/** /status, noted as the loaded model every screen follows (loaded.ts). */
-const readStatus = () =>
-  get<Status>("/status").then((st) => {
-    noteStatus(st)
-    return st
-  })
+/**
+ * /status through the page's one status reader (status-poll.ts), which notes the loaded model every screen follows
+ * (loaded.ts). Fresh: an answer from before an action this screen just took is not used.
+ */
+const readStatus = (fresh = false) => statusPoller.refresh({ fresh }) as Promise<Status>
 
 const post = <T,>(path: string, body: unknown = {}) =>
   call<T>(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
@@ -188,7 +187,7 @@ export function DialogLocalCode(props: {
       ? { type: props.start } : { type: "models" },
   )
   const [error, setError] = createSignal("")
-  const [status, { refetch: refreshStatus, mutate: setStatus }] = load(() => readStatus())
+  const [status, { refetch: refreshStatus, mutate: setStatus }] = load(() => readStatus(true))
   const [catalog, { refetch: refreshCatalog }] = load(() =>
     get<{ groups: Group[]; ram_gb: number }>("/catalog"),
   )
@@ -223,30 +222,24 @@ export function DialogLocalCode(props: {
   // Kept here, so going back from a result's sizes shows the same search.
   const [query, setQuery] = createSignal("")
 
-  // Follows downloads, loads and benchmarks while the sheet is open.
-  const timer = setInterval(() => {
-    const st = status()
-    const busy =
-      !st ||
-      st.state === "downloading" ||
-      st.state === "loading" ||
-      st.bench_running ||
-      st.download?.state === "downloading" ||
-      !!st.downloads?.some((d) => d.running) ||
-      !!waiting()
-    if (!busy) return
-    void readStatus()
-      .then((next) => {
-        const finished =
-          (st?.download?.state === "downloading" && next.download?.state !== "downloading") ||
-          (st?.downloads?.length ?? 0) !== (next.downloads?.length ?? 0)
-        setStatus(next)
-        if (finished) void refreshCatalog()
-        followSwitch(next)
-      })
-      .catch(() => {})
-  }, 1500)
-  onCleanup(() => clearInterval(timer))
+  // Follows downloads, loads and benchmarks while the sheet is open, through the shared reader: once a second while
+  // something changes or a switch started here is being followed, slower while nothing does.
+  const watcher: Watcher<Status> = {
+    next: (next) => {
+      const st = status()
+      const finished =
+        (st?.download?.state === "downloading" && next.download?.state !== "downloading") ||
+        (st?.downloads?.length ?? 0) !== (next.downloads?.length ?? 0)
+      setStatus(next)
+      if (finished) void refreshCatalog()
+      followSwitch(next)
+    },
+    fast: () => !!waiting(),
+  }
+  onCleanup(statusPoller.watch(watcher as Watcher<PolledStatus>))
+  createEffect(() => {
+    if (waiting()) statusPoller.hurry()
+  })
 
   // After a switch, select the new model in the composer once the server lists it.
   let listedSince = 0

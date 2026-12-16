@@ -4,7 +4,7 @@ import { chmodSync, lstatSync, mkdirSync, rmSync, statSync } from "node:fs"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
-import { renderUnicodeCompact } from "uqr"
+import { encode } from "uqr"
 import { RemoteAccess } from "./remote-access"
 
 // `localcode host`: phone access without a terminal. The same RemoteAccess the TUI's /remote drives (its header
@@ -152,7 +152,7 @@ export async function serve(input: {
         const pairing = remote.pair()
         const link = pairingLink(state, pairing.code)
         if (!link) return { error: "not sharing: no Tailscale address" }
-        return { link, qr: renderUnicodeCompact(link, { border: 1 }), expiresIn: pairing.expiresIn }
+        return { link, qr: terminalQR(link), expiresIn: pairing.expiresIn }
       }
       case "approve":
         if (typeof request.digits !== "string" || request.digits.length > 32) return { error: "digits must be a string" }
@@ -228,6 +228,21 @@ export async function serve(input: {
       log("stopped sharing")
     },
   }
+}
+
+/**
+ * The pairing QR code as terminal text, drawn as LocalCode's /remote dialog draws it at its smallest size: uqr with the
+ * full four-module quiet zone and boosted error correction, two modules per character (light modules are blocks).
+ */
+export function terminalQR(link: string) {
+  const { size, data } = encode(link, { border: 4, boostEcc: true })
+  const lines: string[] = []
+  for (let y = 0; y < size; y += 2) {
+    const top = data[y]!
+    const bottom = data[y + 1]
+    lines.push(top.map((dark, x) => (dark ? (bottom?.[x] ? " " : "\u2584") : bottom?.[x] ? "\u2580" : "\u2588")).join(""))
+  }
+  return lines.join("\n")
 }
 
 function problemText(problem: RemoteAccess.State["problem"]) {
